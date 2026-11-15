@@ -2,8 +2,8 @@ import { fetchGraphDataForVisualization } from './actions';
 import GraphClient from './ForceGraphWrapper';
 
 
-export const dynamicConfig = 'force-dynamic';
-export const revalidate = 0;
+// Enable Incremental Static Regeneration (ISR) - cached for 1 hour at edge, on-demand revalidated on updates
+export const revalidate = 3600;
 
 import Link from 'next/link';
 

@@ -140,6 +140,13 @@ function ThreeForceGraphComponent({
   setSelectedLink,
 }: ThreeForceGraphProps) {
 
+  // Pre-calculate top anchor nodes (legends/veterans) for Level of Detail (LOD) label rendering
+  const topAnchorNodeIds = useMemo(() => {
+    const emcees = displayData.nodes.filter(n => n.group === 'Emcee');
+    emcees.sort((a, b) => (b.battleCount ?? 0) - (a.battleCount ?? 0));
+    return new Set(emcees.slice(0, 30).map(n => n.id));
+  }, [displayData.nodes]);
+
   // --- LIVE STATE REF ---
   const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, nodeStats, hoveredNodeId, displayData, isCameraLocked, showBackgroundLinks });
   useEffect(() => {
@@ -541,15 +548,19 @@ function ThreeForceGraphComponent({
           }
         } else {
           const distSq = camPos.distanceToSquared(obj.position);
-          if (distSq < VIS_DIST_SQ) {
+          const isAnchor = obj.userData.isAnchor;
+          const maxDistSq = isAnchor ? (950 * 950) : (400 * 400);
+
+          if (distSq < maxDistSq || state.hoveredNodeId === node.id) {
             targetVisible = true;
             if (state.hoveredNodeId === node.id) {
-              tgtColor = '#ffffff';
               targetOpacity = 1.0;
+            } else if (isAnchor) {
+              const dist = Math.sqrt(distSq);
+              targetOpacity = 0.5 * Math.max(0, Math.min(1, (950 - dist) / 250));
             } else {
               const dist = Math.sqrt(distSq);
-              targetOpacity = 0.45 * Math.max(0, Math.min(1, (1100 - dist) / 300));
-              tgtColor = '#e5e5e5';
+              targetOpacity = 0.6 * Math.max(0, Math.min(1, (400 - dist) / 100));
             }
           }
         }
@@ -560,16 +571,21 @@ function ThreeForceGraphComponent({
         }
 
         if (targetVisible) {
-          if (sprite.color !== tgtColor) {
-            sprite.color = tgtColor;
-            needsNextFrame = true;
-          }
-          if (sprite.textHeight !== tgtHeight) {
-            sprite.textHeight = tgtHeight;
-            needsNextFrame = true;
-          }
-          if (sprite.material.opacity !== targetOpacity) {
+          if (Math.abs(sprite.material.opacity - targetOpacity) > 0.02) {
             sprite.material.opacity = targetOpacity;
+            needsNextFrame = true;
+          }
+
+          // Scale sprite on GPU without recreating canvas
+          const scaleFactor = tgtHeight / 3.5;
+          const baseScaleX = sprite.userData.baseScaleX || sprite.scale.x;
+          const baseScaleY = sprite.userData.baseScaleY || sprite.scale.y;
+          if (!sprite.userData.baseScaleX) {
+            sprite.userData.baseScaleX = baseScaleX;
+            sprite.userData.baseScaleY = baseScaleY;
+          }
+          if (Math.abs(sprite.scale.x - (baseScaleX * scaleFactor)) > 0.01) {
+            sprite.scale.set(baseScaleX * scaleFactor, baseScaleY * scaleFactor, 1);
             needsNextFrame = true;
           }
 
@@ -651,7 +667,8 @@ function ThreeForceGraphComponent({
   const handleNodeThreeObject = useCallback((node: any) => {
     const group = new THREE.Group();
     group.name = 'node-group';
-    group.userData = { node };
+    const isAnchor = topAnchorNodeIds.has(node.id);
+    group.userData = { node, isAnchor };
 
     // Select material based on group
     let geometry: THREE.BufferGeometry = SHARED_SPHERE_GEOMETRY;
@@ -665,11 +682,7 @@ function ThreeForceGraphComponent({
     } else if (node.group === 'Team') {
       geometry = SHARED_DODECAHEDRON_GEOMETRY;
       color = '#38bdf8';
-      material = new THREE.MeshLambertMaterial({
-        color,
-        transparent: true,
-        opacity: 0.9,
-      });
+      material = TEAM_MATERIAL;
     } else {
       material = new THREE.MeshLambertMaterial({
         color,
@@ -685,30 +698,31 @@ function ThreeForceGraphComponent({
     mesh.receiveShadow = true;
     group.add(mesh);
 
-    // Create text label
-    const cleanLabel = node.name.replaceAll(' & ', ' / ');
-    const sprite = new SpriteText(cleanLabel);
-    sprite.name = 'node-label';
-    sprite.fontFace = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-    sprite.textHeight = 3.5;
-    sprite.color = 'rgba(255, 255, 255, 0.7)';
-    sprite.backgroundColor = 'rgba(0, 0, 0, 0)'; // Explicitly transparent
-    sprite.material.depthWrite = false; // Fixes the WebGL depth clipping artifacts (black box background)
-    sprite.renderOrder = 999; // Render labels on top of links and nodes
-    sprite.visible = false; // Visibility and position handled dynamically by frame animation loop
-    group.add(sprite);
-
-    // Completely hide the node visually if it's a Battle hub
+    // Completely hide the node visually if it's a Battle hub, and avoid creating text sprites for hubs
     if (node.group === 'Battle') {
       mesh.visible = false;
-      sprite.visible = false;
+    } else {
+      // Create text label
+      const cleanLabel = node.name.replaceAll(' & ', ' / ');
+      const sprite = new SpriteText(cleanLabel);
+      sprite.name = 'node-label';
+      sprite.fontFace = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      sprite.textHeight = 3.5;
+      sprite.color = '#ffffff';
+      sprite.backgroundColor = 'rgba(0, 0, 0, 0)'; // Explicitly transparent
+      sprite.material.depthWrite = false; // Fixes the WebGL depth clipping artifacts (black box background)
+      sprite.renderOrder = 999; // Render labels on top of links and nodes
+      sprite.visible = false; // Visibility and position handled dynamically by frame animation loop
+      sprite.userData.baseScaleX = sprite.scale.x;
+      sprite.userData.baseScaleY = sprite.scale.y;
+      group.add(sprite);
     }
 
     // Register node group in flat array for fast loop updates
     nodeGroupsRef.current.push(group);
 
     return group;
-  }, []);
+  }, [topAnchorNodeIds]);
 
   const handleNodeLabel = useCallback((node: any) => {
     const groupColor = node.group === 'Team' ? '#38bdf8' : node.group === 'Event' ? '#eab308' : '#a3a3a3';
@@ -796,6 +810,9 @@ function ThreeForceGraphComponent({
       height={dimensions.height}
       graphData={displayData}
       backgroundColor="#000000"
+      warmupTicks={0}
+      cooldownTicks={25}
+      cooldownTime={1500}
       onEngineTick={triggerUpdate}
 
       nodeLabel={(node: any) => {

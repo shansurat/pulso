@@ -2,23 +2,57 @@
 
 import { getNeo4jDriver } from '@/lib/neo4j';
 import { redis } from '@/lib/redis';
+import { forceSimulation, forceLink, forceManyBody, forceCenter } from 'd3-force-3d';
+
+function precompute3DLayout(nodes: any[], links: any[]) {
+  const simLinks = links
+    .filter(l => l.source && l.target && l.type !== 'MEMBER_OF')
+    .map(l => ({
+      source: typeof l.source === 'object' ? l.source.id : l.source,
+      target: typeof l.target === 'object' ? l.target.id : l.target
+    }));
+
+  const simNodes = nodes.map(n => ({ id: n.id }));
+
+  const sim = (forceSimulation as any)(simNodes, 3)
+    .force('link', (forceLink as any)(simLinks).id((d: any) => d.id).distance(35))
+    .force('charge', (forceManyBody as any)().strength(-60))
+    .force('center', (forceCenter as any)())
+    .stop();
+
+  for (let i = 0; i < 90; i++) sim.tick();
+
+  const coordsMap = new Map<string, { x: number; y: number; z: number }>();
+  simNodes.forEach((sn: any) => {
+    coordsMap.set(sn.id, {
+      x: Math.round(sn.x * 10) / 10,
+      y: Math.round(sn.y * 10) / 10,
+      z: Math.round(sn.z * 10) / 10
+    });
+  });
+
+  return nodes.map(n => {
+    const c = coordsMap.get(n.id);
+    return c ? { ...n, x: c.x, y: c.y, z: c.z } : n;
+  });
+}
 
 export async function fetchGraphDataForVisualization() {
-  const CACHE_KEY = 'pulso:graph_data';
+  const CACHE_KEY = 'pulso:graph_data_v2';
 
   if (redis) {
     try {
       const cached = await redis.get<{ nodes: any[], links: any[] }>(CACHE_KEY);
       if (cached) return { success: true, data: cached };
-    } catch (e) {
-      console.warn('Redis cache read failed:', e);
+    } catch (e: any) {
+      console.warn('Redis cache read failed:', e?.message || e);
     }
   }
 
   const driver = getNeo4jDriver();
   const session = driver.session();
   try {
-    // 1. Fetch Nodes (Distinguishing individual Emcees vs Teams vs Events)
+    // 1. Fetch Nodes (Distinguishing individual Emcees vs Teams)
     const nodesRes = await session.run(`
       MATCH (n:Emcee)
       OPTIONAL MATCH (n)-[r:DEFEATED|BATTLED]-()
@@ -30,18 +64,9 @@ export async function fetchGraphDataForVisualization() {
              n.total_views AS total_views,
              n.avatar_url AS avatar_url,
              battleCount
-      UNION ALL
-      MATCH (n:Event)
-      RETURN n.id AS id, 
-             'Event' AS group, 
-             COALESCE(n.event_name, 'Unknown') AS name, 
-             null AS hometown,
-             null AS total_views,
-             null AS avatar_url,
-             0 AS battleCount
     `);
 
-    // 2. Fetch Links (Battles, Event Attendances, and Team Memberships)
+    // 2. Fetch Links (Battles and Team Memberships)
     const linksRes = await session.run(`
       /* Arm 1: Combat relationships (Who fought/defeated whom) */
       MATCH (source:Emcee)-[r:DEFEATED|BATTLED]->(target:Emcee)
@@ -54,14 +79,7 @@ export async function fetchGraphDataForVisualization() {
 
       UNION
 
-      /* Arm 2: Attendance relationships (Emcees/Teams attending an Event) */
-      MATCH (source:Emcee)-[r:DEFEATED|BATTLED]-(:Emcee)
-      MATCH (b:Battle {id: r.battle_id})-[:HELD_AT]->(target:Event)
-      RETURN DISTINCT source.id AS source, target.id AS target, 'ATTENDED' AS type, target.year AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, b.id AS battle_id, null AS winner
-
-      UNION
-
-      /* Arm 3: Team Structure (Which individual Emcees belong to which Team node) */
+      /* Arm 2: Team Structure (Which individual Emcees belong to which Team node) */
       MATCH (source:Emcee)-[r:MEMBER_OF]->(target:Team)
       RETURN source.id AS source, target.id AS target, 'MEMBER_OF' AS type, null AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, null AS battle_id, null AS winner
     `);
@@ -76,8 +94,6 @@ export async function fetchGraphDataForVisualization() {
         val = 2 + (battleCount * 0.4);
       } else if (group === 'Team') {
         val = 4 + (battleCount * 0.4); // Teams are slightly larger structural hubs
-      } else if (group === 'Event') {
-        val = 8;
       }
 
       const rawViews = rec.get('total_views');
@@ -111,13 +127,20 @@ export async function fetchGraphDataForVisualization() {
       };
     });
 
-    const payload = { nodes, links };
+    let finalNodes = nodes;
+    try {
+      finalNodes = precompute3DLayout(nodes, links);
+    } catch (e: any) {
+      console.warn('Precomputing 3D layout failed, falling back:', e?.message || e);
+    }
+
+    const payload = { nodes: finalNodes, links };
 
     if (redis) {
       try {
         await redis.set(CACHE_KEY, payload, { ex: 60 * 60 });
-      } catch (e) {
-        console.warn('Redis cache write failed:', e);
+      } catch (e: any) {
+        console.warn('Redis cache write failed:', e?.message || e);
       }
     }
 

@@ -279,18 +279,37 @@ export function useGraphData({
       };
     });
 
-    // 7. Inject Battle nodes into the nodes array
+    // 7. Inject Battle nodes into the nodes array with centroid coordinates
     Object.values(battleHubs).forEach(rumble => {
       const battleNodeName = getBattleName(rumble);
-      nodes.push({
+
+      let sumX = 0, sumY = 0, sumZ = 0, coordCount = 0;
+      rumble.participants.forEach(pId => {
+        const pNode = nodes.find(n => n.id === pId);
+        if (pNode && typeof pNode.x === 'number' && typeof pNode.y === 'number' && typeof pNode.z === 'number') {
+          sumX += pNode.x;
+          sumY += pNode.y;
+          sumZ += pNode.z;
+          coordCount++;
+        }
+      });
+
+      const battleNode: GraphNode = {
         id: rumble.id,
         name: battleNodeName,
         group: 'Battle',
         val: 3.5,
         total_views: rumble.view_count,
         hometown: null,
-        avatar_url: null
-      });
+        avatar_url: null,
+        ...(coordCount > 0 ? {
+          x: sumX / coordCount,
+          y: sumY / coordCount,
+          z: sumZ / coordCount
+        } : {})
+      };
+
+      nodes.push(battleNode);
     });
 
     // 8. Ensure links have string IDs for source and target to prevent react-force-graph crashes
