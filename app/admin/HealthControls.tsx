@@ -28,7 +28,7 @@ export function HealthControls() {
           type="button"
           onClick={handleKeepAlive}
           disabled={isPending}
-          className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/[0.06] hover:bg-white/[0.12] text-[#EFEFEF] border border-white/10 transition-colors disabled:opacity-50 cursor-pointer"
+          className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/6 hover:bg-white/12 text-[#EFEFEF] border border-white/10 transition-colors disabled:opacity-50 cursor-pointer"
         >
           {isPending ? 'Working...' : 'Send Keep-Alive Ping'}
         </button>
@@ -36,7 +36,7 @@ export function HealthControls() {
           type="button"
           onClick={handleRefreshCache}
           disabled={isPending}
-          className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/[0.04] hover:bg-white/[0.1] text-[#A3A3A3] hover:text-[#EFEFEF] border border-white/10 transition-colors disabled:opacity-50 cursor-pointer"
+          className="px-3 py-1.5 rounded-md text-xs font-medium bg-white/4 hover:bg-white/1 text-[#A3A3A3] hover:text-[#EFEFEF] border border-white/10 transition-colors disabled:opacity-50 cursor-pointer"
         >
           {isPending ? 'Working...' : 'Rebuild Graph Cache'}
         </button>

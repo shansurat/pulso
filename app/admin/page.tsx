@@ -34,7 +34,7 @@ export default async function AdminDashboardPage() {
         </p>
       </div>
 
-      <div className="bg-white/[0.02] border border-white/5 rounded-xl p-6 mb-6">
+      <div className="bg-white/2 border border-white/5 rounded-xl p-6 mb-6">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h2 className="text-sm font-medium text-[#A3A3A3] uppercase tracking-wider">Keep-Alive &amp; Cache Health</h2>
           <span
@@ -49,7 +49,7 @@ export default async function AdminDashboardPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
-          <div className="bg-white/[0.01] border border-white/5 rounded-lg p-3">
+          <div className="bg-white/1 border border-white/5 rounded-lg p-3">
             <span className="block text-xs text-[#888888] mb-1">Last Neo4j Write Ping</span>
             <span className="text-[#EFEFEF] font-medium">
               {formatRelativeTime(health.neo4j.lastPing)}
@@ -61,7 +61,7 @@ export default async function AdminDashboardPage() {
             )}
           </div>
 
-          <div className="bg-white/[0.01] border border-white/5 rounded-lg p-3">
+          <div className="bg-white/1 border border-white/5 rounded-lg p-3">
             <span className="block text-xs text-[#888888] mb-1">Redis Snapshot Fallback</span>
             <span className={`font-medium ${health.cache.hasSnapshot ? 'text-green-400' : 'text-amber-400'}`}>
               {health.cache.redisConfigured
@@ -75,14 +75,14 @@ export default async function AdminDashboardPage() {
             )}
           </div>
 
-          <div className="bg-white/[0.01] border border-white/5 rounded-lg p-3">
+          <div className="bg-white/1 border border-white/5 rounded-lg p-3">
             <span className="block text-xs text-[#888888] mb-1">Fresh Cache (6h TTL)</span>
             <span className="text-[#EFEFEF] font-medium">
               {health.cache.hasFreshCache ? 'Warm' : 'Expired / Cold'}
             </span>
           </div>
 
-          <div className="bg-white/[0.01] border border-white/5 rounded-lg p-3">
+          <div className="bg-white/1 border border-white/5 rounded-lg p-3">
             <span className="block text-xs text-[#888888] mb-1">Last Keep-Alive Run</span>
             <span className="text-[#EFEFEF] font-medium">
               {formatRelativeTime(health.cache.lastKeepalive)}
@@ -98,7 +98,7 @@ export default async function AdminDashboardPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
-        <div className="bg-white/[0.02] border border-white/5 rounded-xl p-6">
+        <div className="bg-white/2 border border-white/5 rounded-xl p-6">
           <h2 className="text-sm font-medium text-[#A3A3A3] uppercase tracking-wider mb-4">Graph Statistics</h2>
           <div className="space-y-4">
             <div className="flex justify-between items-center pb-4 border-b border-white/5">
@@ -125,9 +125,9 @@ export default async function AdminDashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white/[0.02] border border-white/5 rounded-xl p-6 flex flex-col h-full">
+        <div className="bg-white/2 border border-white/5 rounded-xl p-6 flex flex-col h-full">
           <h2 className="text-sm font-medium text-[#A3A3A3] uppercase tracking-wider mb-4">Recent Webhook Syncs</h2>
-          <div className="flex-1 overflow-y-auto max-h-[400px] pr-2">
+          <div className="flex-1 overflow-y-auto max-h-100 pr-2">
             {logs.length === 0 ? (
               <p className="text-sm text-[#888888]">No sync logs found.</p>
             ) : (
@@ -141,7 +141,7 @@ export default async function AdminDashboardPage() {
                   created_at: string;
                   error_message?: string | null;
                 }) => (
-                  <li key={log.id} className="text-sm bg-white/[0.01] border border-white/5 p-3 rounded-lg flex flex-col gap-1">
+                  <li key={log.id} className="text-sm bg-white/1 border border-white/5 p-3 rounded-lg flex flex-col gap-1">
                     <div className="flex justify-between items-start">
                       <span className="font-medium text-[#EFEFEF]">
                         {log.operation_type} <span className="text-[#A3A3A3]">on</span> {log.table_name}
