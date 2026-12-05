@@ -1,26 +1,35 @@
 'use server'
 
-import { getNeo4jDriver } from '@/lib/neo4j';
+import { revalidatePath } from 'next/cache';
+import { getNeo4jSession } from '@/lib/neo4j';
 import { supabase } from '@/lib/supabase';
+import { invalidateFreshGraphCache, readGraphCacheHealth } from '@/lib/graph-cache';
+import {
+  pingNeo4jKeepAlive,
+  pingRedisKeepAlive,
+  pingSupabaseKeepAlive,
+  readNeo4jKeepAliveStatus,
+} from '@/lib/keepalive';
+import { fetchGraphDataForVisualization } from '@/app/actions';
 
 export async function getNeo4jStats() {
-  const driver = getNeo4jDriver();
-  const session = driver.session();
+  const session = getNeo4jSession('READ');
   try {
     const nodeRes = await session.run(`
       MATCH (n)
+      WHERE NOT n:KeepAlive
       RETURN labels(n)[0] AS label, count(n) AS count
     `);
     const relRes = await session.run(`
       MATCH ()-[r]->()
       RETURN type(r) AS type, count(r) AS count
     `);
-    
+
     const nodes = nodeRes.records.map(rec => ({
       label: rec.get('label'),
       count: rec.get('count').toNumber()
     }));
-    
+
     const relationships = relRes.records.map(rec => ({
       type: rec.get('type'),
       count: rec.get('count').toNumber()
@@ -44,87 +53,64 @@ export async function getSyncLogs() {
       .limit(10);
 
     if (error) throw error;
-    
+
     return { success: true, data };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Error fetching sync logs:', error);
-    return { success: false, error: error.message || 'Failed to fetch sync logs' };
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to fetch sync logs',
+    };
   }
 }
 
-export async function fetchGraphDataForVisualization() {
-  const driver = getNeo4jDriver();
-  const session = driver.session();
-  try {
-    const nodesRes = await session.run(`
-      MATCH (n:Emcee)
-      OPTIONAL MATCH (n)-[r:DEFEATED|BATTLED]-()
-      WITH n, count(r) AS battleCount
-      RETURN n.id AS id, 
-             CASE WHEN n:Team THEN 'Team' ELSE 'Emcee' END AS group, 
-             COALESCE(n.stage_name, 'Unknown') AS name, 
-             battleCount
-      UNION ALL
-      MATCH (n:Event)
-      RETURN n.id AS id, 
-             'Event' AS group, 
-             COALESCE(n.event_name, 'Unknown') AS name, 
-             0 AS battleCount
-    `);
+export async function getInfrastructureHealth() {
+  const [neo4j, cache] = await Promise.all([
+    readNeo4jKeepAliveStatus(),
+    readGraphCacheHealth(),
+  ]);
 
-    const linksRes = await session.run(`
-      MATCH (source:Emcee)-[r:DEFEATED|BATTLED]->(target:Emcee)
-      WHERE type(r) = 'DEFEATED' OR (type(r) = 'BATTLED' AND source.id < target.id)
-      MATCH (b:Battle {id: r.battle_id})
-      OPTIONAL MATCH (b)-[:HELD_AT]->(ev:Event)
-      RETURN source.id AS source, target.id AS target, type(r) AS type, ev.year AS year, 
-             CASE WHEN b.is_promo THEN 'promo' WHEN b.is_tryout THEN 'tryout' ELSE 'regular' END AS match_type, 
-             b.match_format AS match_format, b.winner AS winner
-      UNION
-      MATCH (source:Emcee)-[r:DEFEATED|BATTLED]-(:Emcee)
-      MATCH (b:Battle {id: r.battle_id})-[:HELD_AT]->(target:Event)
-      RETURN DISTINCT source.id AS source, target.id AS target, 'ATTENDED' AS type, target.year AS year, null AS match_type, null AS match_format, null AS winner
-    `);
+  return { neo4j, cache };
+}
 
-    const nodes = nodesRes.records.map(rec => {
-      const group = rec.get('group');
-      const battleCount = rec.get('battleCount').toNumber();
-      let val = 1;
-      
-      if (group === 'Emcee') {
-        val = 2 + (battleCount * 0.4); // Emcees scale with total battles
-      } else if (group === 'Battle') {
-        val = 1; // Battles are small
-      }
-      
-      return {
-        id: rec.get('id'),
-        group,
-        name: rec.get('name'),
-        val
-      };
-    });
+export async function triggerKeepAliveAction() {
+  const [neo4j, supabasePing, redisPing] = await Promise.all([
+    pingNeo4jKeepAlive(),
+    pingSupabaseKeepAlive(),
+    pingRedisKeepAlive(),
+  ]);
 
-    const links = linksRes.records.map(rec => {
-      const yearRaw = rec.get('year');
-      const year = yearRaw ? (yearRaw.toNumber ? yearRaw.toNumber() : Number(yearRaw)) : null;
-      return {
-        source: rec.get('source'),
-        target: rec.get('target'),
-        type: rec.get('type'),
-        year,
-        match_type: rec.get('match_type') || null,
-        match_format: rec.get('match_format') || null,
-        winner: rec.get('winner') || null
-      };
-    });
+  revalidatePath('/admin');
 
-    return { success: true, data: { nodes, links } };
-  } catch (error) {
-    console.error('Visualization error:', error);
-    const message = error instanceof Error ? error.message : 'Unknown error fetching graph data';
-    return { success: false, error: message };
-  } finally {
-    await session.close();
+  const ok = neo4j.status === 'ok';
+  return {
+    ok,
+    message: ok
+      ? `Neo4j keep-alive ping recorded (count: ${neo4j.pingCount ?? 'n/a'}).`
+      : `Neo4j ping failed: ${neo4j.error ?? 'Unknown error'}`,
+    details: { neo4j, supabase: supabasePing, redis: redisPing },
+  };
+}
+
+export async function refreshGraphCacheAction() {
+  await invalidateFreshGraphCache();
+  const result = await fetchGraphDataForVisualization({ bypassFreshCache: true });
+
+  revalidatePath('/');
+  revalidatePath('/admin');
+
+  if (!result.success) {
+    return {
+      ok: false,
+      message: `Cache refresh failed: ${result.error ?? 'Neo4j unavailable and no Redis snapshot found'}`,
+    };
   }
+
+  const nodeCount = result.data?.nodes.length ?? 0;
+  return {
+    ok: !result.isStale,
+    message: result.isStale
+      ? `Neo4j is unavailable; kept serving fallback snapshot (${nodeCount} nodes).`
+      : `Graph cache & persistent snapshot rebuilt (${nodeCount} nodes).`,
+  };
 }

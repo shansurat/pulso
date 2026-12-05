@@ -1,7 +1,11 @@
 'use server'
 
-import { getNeo4jDriver } from '@/lib/neo4j';
-import { redis } from '@/lib/redis';
+import { getNeo4jSession } from '@/lib/neo4j';
+import {
+  readFreshGraphCache,
+  readSnapshotGraphCache,
+  writeGraphCache,
+} from '@/lib/graph-cache';
 import { forceSimulation, forceLink, forceManyBody, forceCenter } from 'd3-force-3d';
 
 function precompute3DLayout(nodes: any[], links: any[]) {
@@ -37,20 +41,15 @@ function precompute3DLayout(nodes: any[], links: any[]) {
   });
 }
 
-export async function fetchGraphDataForVisualization() {
-  const CACHE_KEY = 'pulso:graph_data_v2';
-
-  if (redis) {
-    try {
-      const cached = await redis.get<{ nodes: any[], links: any[] }>(CACHE_KEY);
-      if (cached) return { success: true, data: cached };
-    } catch (e: any) {
-      console.warn('Redis cache read failed:', e?.message || e);
+export async function fetchGraphDataForVisualization(options?: { bypassFreshCache?: boolean }) {
+  if (!options?.bypassFreshCache) {
+    const cached = await readFreshGraphCache();
+    if (cached) {
+      return { success: true, data: cached, isStale: false };
     }
   }
 
-  const driver = getNeo4jDriver();
-  const session = driver.session();
+  const session = getNeo4jSession('READ');
   try {
     // 1. Fetch Nodes (Distinguishing individual Emcees vs Teams)
     const nodesRes = await session.run(`
@@ -136,17 +135,18 @@ export async function fetchGraphDataForVisualization() {
 
     const payload = { nodes: finalNodes, links };
 
-    if (redis) {
-      try {
-        await redis.set(CACHE_KEY, payload, { ex: 60 * 60 });
-      } catch (e: any) {
-        console.warn('Redis cache write failed:', e?.message || e);
-      }
-    }
+    await writeGraphCache(payload);
 
-    return { success: true, data: payload };
+    return { success: true, data: payload, isStale: false };
   } catch (error) {
     console.error('Visualization error:', error);
+
+    const snapshot = await readSnapshotGraphCache();
+    if (snapshot && snapshot.nodes.length > 0) {
+      console.warn('Serving persistent Redis snapshot fallback because Neo4j is unavailable.');
+      return { success: true, data: snapshot, isStale: true };
+    }
+
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
   } finally {
     await session.close();

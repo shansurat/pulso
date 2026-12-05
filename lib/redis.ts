@@ -6,5 +6,8 @@ export const redis =
     ? new Redis({
         url: process.env.UPSTASH_REDIS_REST_URL,
         token: process.env.UPSTASH_REDIS_REST_TOKEN,
+        // Avoid @upstash/redis's default "no-store" fetch setting from throwing
+        // DYNAMIC_SERVER_USAGE inside ISR routes like app/page.tsx.
+        cache: 'default',
       })
     : null;
