@@ -14,8 +14,12 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const hasInitiallyZoomed = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const leagueDropdownRef = useRef<HTMLDivElement>(null);
+  const hasMountedLeagueFilter = useRef<boolean>(false);
 
   const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
+  const [selectedLeagues, setSelectedLeagues] = useState<string[] | null>(null);
+  const [isLeagueDropdownOpen, setIsLeagueDropdownOpen] = useState<boolean>(false);
   const [selectedFormats, setSelectedFormats] = useState<string[]>(['1v1', '2v2', '3v3', '5v5', '3way', 'royal_rumble', 'handicap']);
   const [isFormatDropdownOpen, setIsFormatDropdownOpen] = useState<boolean>(false);
   const [showLabels, setShowLabels] = useState<boolean>(true);
@@ -29,7 +33,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [sortBy, setSortBy] = useState<'name' | 'winRate' | 'views' | 'wins' | 'losses'>('name');
   const [sizeBasis, setSizeBasis] = useState<'battles' | 'views'>('battles');
   const [colorMode, setColorMode] = useState<'group' | 'winRate' | 'views' | 'battles'>('winRate');
-  const [linkColorMode, setLinkColorMode] = useState<'relation' | 'battle_type' | 'format'>('relation');
+  const [linkColorMode, setLinkColorMode] = useState<'relation' | 'battle_type' | 'format' | 'league'>('relation');
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [officialOnly, setOfficialOnly] = useState<boolean>(false);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -45,13 +49,30 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     setSearchQuery('');
     setSelectedNodeId(null);
     setSelectedLink(null);
-  }, [selectedYear, selectedMatchType, selectedFormats, officialOnly]);
+  }, [selectedYear, selectedMatchType, selectedFormats, selectedLeagues, officialOnly]);
 
-  // Click outside to close format dropdown
+  // Reframe camera when league filter changes
+  useEffect(() => {
+    if (!hasMountedLeagueFilter.current) {
+      hasMountedLeagueFilter.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (fgRef.current) {
+        fgRef.current.zoomToFit(600, 120);
+      }
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [selectedLeagues]);
+
+  // Click outside to close filter dropdowns
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsFormatDropdownOpen(false);
+      }
+      if (leagueDropdownRef.current && !leagueDropdownRef.current.contains(event.target as Node)) {
+        setIsLeagueDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -60,6 +81,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
 
   // Compute graph data
   const {
+    availableLeagues,
     availableYears,
     availableMatchTypes,
     displayData,
@@ -71,6 +93,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     highlightLinks,
   } = useGraphData({
     graphData,
+    selectedLeagues,
     selectedFormats,
     selectedYear,
     selectedMatchType,
@@ -311,6 +334,12 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
       {/* Sidebar Controls Panel */}
       <div className={`absolute z-[55] flex flex-col gap-2 transition-all w-64 pointer-events-auto md:top-4 md:right-4 ${isMobileMenuOpen ? 'bottom-20 left-6 opacity-100' : 'max-md:opacity-0 max-md:pointer-events-none'}`}>
         <SidebarControls
+          selectedLeagues={selectedLeagues}
+          setSelectedLeagues={setSelectedLeagues}
+          isLeagueDropdownOpen={isLeagueDropdownOpen}
+          setIsLeagueDropdownOpen={setIsLeagueDropdownOpen}
+          leagueDropdownRef={leagueDropdownRef}
+          availableLeagues={availableLeagues}
           selectedFormats={selectedFormats}
           setSelectedFormats={setSelectedFormats}
           isFormatDropdownOpen={isFormatDropdownOpen}
@@ -348,7 +377,13 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
       </div>
 
       {/* Map Legend */}
-      <Legend selectedFormats={selectedFormats} colorMode={colorMode} linkColorMode={linkColorMode} />
+      <Legend
+        selectedFormats={selectedFormats}
+        selectedLeagues={selectedLeagues}
+        availableLeagues={availableLeagues}
+        colorMode={colorMode}
+        linkColorMode={linkColorMode}
+      />
 
       {/* WebGL Scene Graph */}
       <ThreeForceGraph

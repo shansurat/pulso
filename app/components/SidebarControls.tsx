@@ -1,7 +1,8 @@
 import React from 'react';
 import Image from 'next/image';
 import { renderStyledName } from '../utils/helpers';
-import { GraphNode } from '../hooks/useGraphData';
+import { getLeagueColor } from '../utils/leagues';
+import { GraphNode, LeagueOption } from '../hooks/useGraphData';
 
 const MATCH_TYPE_LABELS: Record<string, string> = {
   regular: 'Regular Battle',
@@ -20,6 +21,12 @@ const FORMAT_LABELS: Record<string, string> = {
 };
 
 interface SidebarControlsProps {
+  selectedLeagues: string[] | null;
+  setSelectedLeagues: (leagues: string[] | null) => void;
+  isLeagueDropdownOpen: boolean;
+  setIsLeagueDropdownOpen: (open: boolean) => void;
+  leagueDropdownRef: React.RefObject<HTMLDivElement | null>;
+  availableLeagues: LeagueOption[];
   selectedFormats: string[];
   setSelectedFormats: (formats: string[]) => void;
   isFormatDropdownOpen: boolean;
@@ -45,8 +52,8 @@ interface SidebarControlsProps {
   setSizeBasis: (basis: 'battles' | 'views') => void;
   colorMode: 'group' | 'winRate' | 'views' | 'battles';
   setColorMode: (mode: 'group' | 'winRate' | 'views' | 'battles') => void;
-  linkColorMode: 'relation' | 'battle_type' | 'format';
-  setLinkColorMode: (mode: 'relation' | 'battle_type' | 'format') => void;
+  linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
+  setLinkColorMode: (mode: 'relation' | 'battle_type' | 'format' | 'league') => void;
   showLabels: boolean;
   setShowLabels: (show: boolean) => void;
   showNeighborLabels: boolean;
@@ -56,6 +63,12 @@ interface SidebarControlsProps {
 }
 
 export function SidebarControls({
+  selectedLeagues,
+  setSelectedLeagues,
+  isLeagueDropdownOpen,
+  setIsLeagueDropdownOpen,
+  leagueDropdownRef,
+  availableLeagues,
   selectedFormats,
   setSelectedFormats,
   isFormatDropdownOpen,
@@ -92,6 +105,67 @@ export function SidebarControls({
 }: SidebarControlsProps) {
   return (
     <>
+      <div ref={leagueDropdownRef} className="flex bg-[#0d0d0d] border border-neutral-800 p-1 items-center justify-between relative rounded-none">
+        <div className="relative w-full flex-1">
+          <button
+            onClick={() => setIsLeagueDropdownOpen(!isLeagueDropdownOpen)}
+            className="w-full text-left bg-transparent text-neutral-400 text-[10px] uppercase tracking-wider font-semibold py-1.5 px-2 rounded-none hover:text-white hover:bg-neutral-900 flex justify-between items-center transition-all duration-200"
+          >
+            <span>Leagues ({selectedLeagues === null ? 'All' : selectedLeagues.length})</span>
+            <svg className={`w-3 h-3 transition-transform duration-200 ${isLeagueDropdownOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
+
+          {isLeagueDropdownOpen && (
+            <div className="absolute left-0 right-0 mt-2 z-[75] bg-[#0d0d0d] border border-neutral-800 rounded-none p-2 flex flex-col gap-1 shadow-2xl max-h-60 overflow-y-auto">
+              <button
+                type="button"
+                onClick={() => setSelectedLeagues(null)}
+                className={`w-full text-left text-[10px] uppercase tracking-wider font-semibold py-1.5 px-2 border-b border-neutral-800/80 mb-1 transition-colors ${
+                  selectedLeagues === null ? 'text-white bg-neutral-900' : 'text-neutral-400 hover:text-white hover:bg-neutral-900'
+                }`}
+              >
+                All Leagues ({availableLeagues.length})
+              </button>
+              {availableLeagues.map((league) => {
+                const isChecked = selectedLeagues !== null && selectedLeagues.includes(league.name);
+                return (
+                  <label
+                    key={league.name}
+                    className="flex items-center justify-between gap-2 text-xs text-neutral-400 hover:text-white cursor-pointer select-none py-1 px-1.5 rounded-none hover:bg-neutral-900 transition-all"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => {
+                          if (selectedLeagues === null) {
+                            setSelectedLeagues([league.name]);
+                          } else if (isChecked) {
+                            const next = selectedLeagues.filter((l) => l !== league.name);
+                            setSelectedLeagues(next.length === 0 ? null : next);
+                          } else {
+                            setSelectedLeagues([...selectedLeagues, league.name]);
+                          }
+                        }}
+                        className="rounded-none border-neutral-800 text-neutral-200 focus:ring-0 focus:ring-offset-0 bg-transparent w-3 h-3 shrink-0"
+                      />
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: getLeagueColor(league.name) }}
+                      />
+                      <span className="truncate">{league.name}</span>
+                    </span>
+                    <span className="text-[10px] text-neutral-600 shrink-0">{league.count}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
       <div ref={dropdownRef} className="flex bg-[#0d0d0d] border border-neutral-800 p-1 items-center justify-between relative rounded-none">
         <div className="relative w-full flex-1">
           <button
@@ -211,19 +285,23 @@ export function SidebarControls({
 
         <div>
           <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-1.5 font-semibold">Link Color Mode</span>
-          <div className="flex gap-1 bg-neutral-950 p-1 border border-neutral-800 rounded-none">
+          <div className="flex gap-1 bg-neutral-950 p-1 border border-neutral-800 rounded-none flex-wrap">
             <button 
               onClick={() => setLinkColorMode('relation')}
-              className={`flex-1 text-[10px] uppercase font-semibold py-1 transition-colors ${linkColorMode === 'relation' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
+              className={`flex-1 text-[10px] uppercase font-semibold py-1 px-1 transition-colors ${linkColorMode === 'relation' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
             >Relation</button>
             <button 
               onClick={() => setLinkColorMode('battle_type')}
-              className={`flex-1 text-[10px] uppercase font-semibold py-1 transition-colors ${linkColorMode === 'battle_type' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
+              className={`flex-1 text-[10px] uppercase font-semibold py-1 px-1 transition-colors ${linkColorMode === 'battle_type' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
             >Battle Type</button>
             <button 
               onClick={() => setLinkColorMode('format')}
-              className={`flex-1 text-[10px] uppercase font-semibold py-1 transition-colors ${linkColorMode === 'format' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
+              className={`flex-1 text-[10px] uppercase font-semibold py-1 px-1 transition-colors ${linkColorMode === 'format' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
             >Format</button>
+            <button 
+              onClick={() => setLinkColorMode('league')}
+              className={`flex-1 text-[10px] uppercase font-semibold py-1 px-1 transition-colors ${linkColorMode === 'league' ? 'bg-neutral-800 text-white' : 'text-neutral-500 hover:text-neutral-300'}`}
+            >League</button>
           </div>
         </div>
 

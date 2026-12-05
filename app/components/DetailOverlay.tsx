@@ -141,6 +141,12 @@ export function DetailOverlay({
                 </div>
               )}
               <div className="grid grid-cols-2 gap-y-3 gap-x-2">
+                {Array.isArray(selectedLink.leagues) && selectedLink.leagues.length > 0 && (
+                  <div className="col-span-2">
+                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">League</span>
+                    <span className="text-neutral-200">{selectedLink.leagues.join(' × ')}</span>
+                  </div>
+                )}
                 {selectedLink.event_name && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Event</span><span className="text-neutral-200">{selectedLink.event_name} {selectedLink.year ? `('${String(selectedLink.year).slice(-2)})` : ''}</span></div>}
                 {selectedLink.match_format && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Format</span><span className="text-neutral-200">{selectedLink.match_format}</span></div>}
                 {selectedLink.match_type && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Type</span><span className="text-neutral-200">{selectedLink.match_type}</span></div>}

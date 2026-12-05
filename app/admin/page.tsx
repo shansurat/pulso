@@ -6,6 +6,7 @@ import { formatDistanceToNow } from 'date-fns';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
+export const maxDuration = 60;
 
 function formatRelativeTime(isoValue: string | null | undefined): string {
   if (!isoValue) return 'Never';

@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { UNASSIGNED_LEAGUE } from '../utils/leagues';
 
 export interface GraphNode {
   id: string;
@@ -28,6 +29,7 @@ export interface GraphLink {
   event_name?: string | null;
   battle_id?: string | null;
   winner?: string[] | null;
+  leagues?: string[] | null;
 }
 
 export interface GraphData {
@@ -35,8 +37,14 @@ export interface GraphData {
   links: GraphLink[];
 }
 
+export interface LeagueOption {
+  name: string;
+  count: number;
+}
+
 export interface UseGraphDataProps {
   graphData: GraphData;
+  selectedLeagues: string[] | null;
   selectedFormats: string[];
   selectedYear: string;
   selectedMatchType: string;
@@ -52,6 +60,7 @@ const HUB_FORMATS = ['royal_rumble', '3way'];
 
 export function useGraphData({
   graphData,
+  selectedLeagues,
   selectedFormats,
   selectedYear,
   selectedMatchType,
@@ -61,6 +70,30 @@ export function useGraphData({
   selectedNodeId,
   selectedLink,
 }: UseGraphDataProps) {
+  const availableLeagues = useMemo<LeagueOption[]>(() => {
+    const counts = new Map<string, Set<string>>();
+    graphData.links.forEach((link, idx) => {
+      if (link.type === 'MEMBER_OF') return;
+      const battleKey = link.battle_id || `link_${idx}`;
+      const leagues = Array.isArray(link.leagues) && link.leagues.length > 0
+        ? link.leagues
+        : [UNASSIGNED_LEAGUE];
+      leagues.forEach((league) => {
+        if (!counts.has(league)) counts.set(league, new Set());
+        counts.get(league)!.add(battleKey);
+      });
+    });
+
+    return Array.from(counts.entries())
+      .map(([name, set]) => ({ name, count: set.size }))
+      .sort((a, b) => {
+        if (a.name === UNASSIGNED_LEAGUE) return 1;
+        if (b.name === UNASSIGNED_LEAGUE) return -1;
+        if (b.count !== a.count) return b.count - a.count;
+        return a.name.localeCompare(b.name);
+      });
+  }, [graphData]);
+
   const availableYears = useMemo(() => {
     const years = new Set<number>();
     graphData.links.forEach(link => { if (link.year != null) years.add(link.year); });
@@ -76,8 +109,8 @@ export function useGraphData({
   }, [graphData]);
 
   const displayData = useMemo(() => {
-    // 1. Filter links based on selected filters (Year, Match Type, and Match Format list)
-    let initialLinks = graphData.links.filter(link => {
+    // 1. Filter links based on selected filters (League, Year, Match Type, and Match Format list)
+    const initialLinks = graphData.links.filter(link => {
       if (link.type === 'MEMBER_OF') return true;
       
       if (officialOnly) {
@@ -85,6 +118,13 @@ export function useGraphData({
         const isUnjudged = winners.includes('Unjudged');
         const hasResult = winners.length > 0;
         if (isUnjudged || !hasResult) return false;
+      }
+
+      if (selectedLeagues !== null) {
+        const linkLeagues = Array.isArray(link.leagues) && link.leagues.length > 0
+          ? link.leagues
+          : [UNASSIGNED_LEAGUE];
+        if (!linkLeagues.some(l => selectedLeagues.includes(l))) return false;
       }
 
       if (selectedYear !== 'All' && link.year !== parseInt(selectedYear)) return false;
@@ -107,6 +147,7 @@ export function useGraphData({
       match_type: string;
       match_format: string;
       winner: string[] | null;
+      leagues: string[];
     }> = {};
 
     initialLinks.forEach(link => {
@@ -127,7 +168,8 @@ export function useGraphData({
             view_count: link.view_count || null,
             match_type: link.match_type || 'other',
             match_format: link.match_format || 'royal_rumble',
-            winner: link.winner || null
+            winner: link.winner || null,
+            leagues: Array.isArray(link.leagues) ? link.leagues : []
           };
         }
 
@@ -186,7 +228,8 @@ export function useGraphData({
           year: rumble.year,
           view_count: rumble.view_count,
           match_type: rumble.match_type,
-          winner: rumble.winner
+          winner: rumble.winner,
+          leagues: rumble.leagues
         });
       });
     });
@@ -320,7 +363,7 @@ export function useGraphData({
     }));
 
     return { nodes, links };
-  }, [graphData, selectedYear, selectedMatchType, selectedFormats, officialOnly]);
+  }, [graphData, selectedLeagues, selectedYear, selectedMatchType, selectedFormats, officialOnly]);
 
   const nodeStats = useMemo(() => {
     const stats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }> = {};
@@ -504,6 +547,7 @@ export function useGraphData({
   }, [selectedNodeId, selectedLink, displayData]);
 
   return {
+    availableLeagues,
     availableYears,
     availableMatchTypes,
     displayData,

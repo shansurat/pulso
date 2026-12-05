@@ -14,7 +14,21 @@ const PAGE_SIZE = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const BATTLES_SELECT =
-  'id, created_at, slug, name, status, updated_at, match_format, primary_language, vocal_format, host_id, event_id, is_promo, is_tryout, winner, view_count';
+  'id, created_at, slug, name, status, updated_at, match_format, primary_language, vocal_format, host_id, event_id, is_promo, is_tryout, winner, view_count, tournament_battles(tournament:tournaments(organization:organization_id(id, name))), battle_youtube_parts(youtube_video:youtube_video_id(youtube_channel:youtube_channel_id(organization:organization_id(id, name))))';
+const EVENTS_SELECT =
+  'id, event_name, year, slug, status, created_at, updated_at, organization_id, organization:organization_id(id, name), event_organizations(organization_id, is_primary, sort_order, organization:organization_id(id, name))';
+
+interface OrgRef {
+  id: string;
+  name: string | null;
+}
+
+interface EventOrgJoin {
+  organization_id: string | null;
+  is_primary: boolean | null;
+  sort_order: number | null;
+  organization?: OrgRef | OrgRef[] | null;
+}
 
 interface EmceeRow {
   id: string;
@@ -38,6 +52,9 @@ interface EventRow {
   status: string | null;
   created_at: string | null;
   updated_at: string | null;
+  organization_id?: string | null;
+  organization?: OrgRef | OrgRef[] | null;
+  event_organizations?: EventOrgJoin[] | null;
 }
 
 interface BattleRow {
@@ -56,6 +73,12 @@ interface BattleRow {
   is_tryout: boolean | null;
   winner: string[] | null;
   view_count: number | null;
+  tournament_battles?: Array<{
+    tournament?: { organization?: OrgRef | OrgRef[] | null } | Array<{ organization?: OrgRef | OrgRef[] | null }> | null;
+  }> | null;
+  battle_youtube_parts?: Array<{
+    youtube_video?: { youtube_channel?: { organization?: OrgRef | OrgRef[] | null } | Array<{ organization?: OrgRef | OrgRef[] | null }> | null } | Array<{ youtube_channel?: { organization?: OrgRef | OrgRef[] | null } | Array<{ organization?: OrgRef | OrgRef[] | null }> | null }> | null;
+  }> | null;
 }
 
 interface ParticipantRow {
@@ -420,7 +443,85 @@ function buildEmceeProps(row: EmceeRow, totalViews: number) {
   };
 }
 
+function unwrapFirst<T>(value: T | T[] | null | undefined): T | null {
+  if (!value) return null;
+  return Array.isArray(value) ? value[0] ?? null : value;
+}
+
+function extractEventLeagues(row: EventRow): {
+  leagueIds: string[];
+  leagueNames: string[];
+  primaryId: string | null;
+  primaryName: string | null;
+} {
+  const sortedJoins = Array.isArray(row.event_organizations)
+    ? [...row.event_organizations].sort((a, b) => {
+        const primaryDiff = (b.is_primary ? 1 : 0) - (a.is_primary ? 1 : 0);
+        if (primaryDiff !== 0) return primaryDiff;
+        return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+      })
+    : [];
+
+  const seen = new Set<string>();
+  const resolved: Array<{ id: string; name: string }> = [];
+
+  for (const joinRow of sortedJoins) {
+    const org = unwrapFirst(joinRow.organization);
+    const id = org?.id || joinRow.organization_id;
+    const name = org?.name?.trim();
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    resolved.push({ id, name });
+  }
+
+  if (resolved.length === 0) {
+    const fallbackOrg = unwrapFirst(row.organization);
+    if (fallbackOrg?.id && fallbackOrg.name?.trim()) {
+      resolved.push({ id: fallbackOrg.id, name: fallbackOrg.name.trim() });
+    }
+  }
+
+  return {
+    leagueIds: resolved.map((r) => r.id),
+    leagueNames: resolved.map((r) => r.name),
+    primaryId: resolved[0]?.id ?? null,
+    primaryName: resolved[0]?.name ?? null,
+  };
+}
+
+function extractBattleFallbackLeagues(row: BattleRow): { leagueIds: string[]; leagueNames: string[] } {
+  const seen = new Set<string>();
+  const resolved: Array<{ id: string; name: string }> = [];
+
+  for (const tb of row.tournament_battles ?? []) {
+    const t = unwrapFirst(tb.tournament);
+    const org = unwrapFirst(t?.organization);
+    if (org?.id && org.name?.trim() && !seen.has(org.id)) {
+      seen.add(org.id);
+      resolved.push({ id: org.id, name: org.name.trim() });
+    }
+  }
+
+  if (resolved.length === 0) {
+    for (const yp of row.battle_youtube_parts ?? []) {
+      const vid = unwrapFirst(yp.youtube_video);
+      const ch = unwrapFirst(vid?.youtube_channel);
+      const org = unwrapFirst(ch?.organization);
+      if (org?.id && org.name?.trim() && !seen.has(org.id)) {
+        seen.add(org.id);
+        resolved.push({ id: org.id, name: org.name.trim() });
+      }
+    }
+  }
+
+  return {
+    leagueIds: resolved.map((r) => r.id),
+    leagueNames: resolved.map((r) => r.name),
+  };
+}
+
 function buildBattleProps(row: BattleRow) {
+  const fallbackLeagues = extractBattleFallbackLeagues(row);
   return {
     id: row.id,
     created_at: row.created_at ?? null,
@@ -437,10 +538,13 @@ function buildBattleProps(row: BattleRow) {
     is_tryout: Boolean(row.is_tryout),
     winner: Array.isArray(row.winner) ? row.winner : null,
     view_count: Number(row.view_count) || 0,
+    league_ids: fallbackLeagues.leagueIds,
+    league_names: fallbackLeagues.leagueNames,
   };
 }
 
 function buildEventProps(row: EventRow) {
+  const leagues = extractEventLeagues(row);
   return {
     id: row.id,
     event_name: row.event_name ?? null,
@@ -449,6 +553,10 @@ function buildEventProps(row: EventRow) {
     status: row.status ?? null,
     created_at: row.created_at ?? null,
     updated_at: row.updated_at ?? null,
+    league_id: leagues.primaryId,
+    league_name: leagues.primaryName,
+    league_ids: leagues.leagueIds,
+    league_names: leagues.leagueNames,
   };
 }
 
@@ -627,7 +735,7 @@ export async function syncAllFromSupabase(options?: { publishedOnly?: boolean })
         fetchAllRows<EventRow>(
           supabase,
           'events',
-          'id, event_name, year, slug, status, created_at, updated_at',
+          EVENTS_SELECT,
           publishedOnly
         ),
         fetchAllRows<BattleRow>(supabase, 'battles', BATTLES_SELECT, publishedOnly),
@@ -1196,7 +1304,7 @@ export async function syncSingleBattle(battleIdOrSlug: string): Promise<Targeted
           battle.event_id
             ? supabase
                 .from('events')
-                .select('id, event_name, year, slug, status, created_at, updated_at')
+                .select(EVENTS_SELECT)
                 .eq('id', battle.event_id)
                 .maybeSingle<EventRow>()
             : Promise.resolve({ data: null, error: null }),
@@ -1513,7 +1621,7 @@ export async function syncSingleEvent(eventIdOrSlug: string): Promise<TargetedSy
       const ev = await findRecordByIdOrSlug<EventRow>(
         supabase,
         'events',
-        'id, event_name, year, slug, status, created_at, updated_at',
+        EVENTS_SELECT,
         target
       );
 

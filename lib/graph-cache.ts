@@ -1,8 +1,8 @@
 import { redis } from '@/lib/redis';
 
-export const GRAPH_CACHE_KEY = 'pulso:graph_data_v2';
-export const GRAPH_SNAPSHOT_KEY = 'pulso:graph_data_v2:snapshot';
-export const GRAPH_META_KEY = 'pulso:graph_data_v2:meta';
+export const GRAPH_CACHE_KEY = 'pulso:graph_data_v3';
+export const GRAPH_SNAPSHOT_KEY = 'pulso:graph_data_v3:snapshot';
+export const GRAPH_META_KEY = 'pulso:graph_data_v3:meta';
 export const KEEPALIVE_REDIS_KEY = 'pulso:last_keepalive';
 export const GRAPH_FRESH_TTL_SECONDS = 6 * 60 * 60;
 

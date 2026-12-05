@@ -9,7 +9,11 @@ function loadEnvFile(filePath) {
     if (!trimmed || trimmed.startsWith('#')) continue;
     const eq = trimmed.indexOf('=');
     if (eq === -1) continue;
-    parsed[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+    let val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    parsed[trimmed.slice(0, eq).trim()] = val;
   }
   return parsed;
 }

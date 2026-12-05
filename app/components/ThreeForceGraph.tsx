@@ -3,6 +3,7 @@ import dynamic from 'next/dynamic';
 import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
 import { formatSeparators, formatViews } from '../utils/helpers';
+import { getLeagueColor, hexToRgba } from '../utils/leagues';
 import { GraphNode, GraphLink } from '../hooks/useGraphData';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
@@ -100,7 +101,7 @@ interface ThreeForceGraphProps {
   showNeighborLabels: boolean;
   sizeBasis: 'battles' | 'views';
   colorMode: 'group' | 'winRate' | 'views' | 'battles';
-  linkColorMode: 'relation' | 'battle_type' | 'format';
+  linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
   nodeStats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }>;
   highlightNodes: Set<string>;
   highlightLinks: Set<any>;
@@ -776,6 +777,9 @@ function ThreeForceGraphComponent({
     const formattedName = formatSeparators(battleName);
 
     const details = [];
+    if (Array.isArray(link.leagues) && link.leagues.length > 0) {
+      details.push(link.leagues.join(' × '));
+    }
     if (link.event_name) details.push(link.event_name);
     if (link.year) details.push(link.year);
     if (link.match_format) details.push(FORMAT_LABELS[link.match_format] || link.match_format);
@@ -887,6 +891,10 @@ function ThreeForceGraphComponent({
           if (link.match_format === '3v3' || link.match_format === '5v5') return 'rgba(59, 130, 246, 0.6)';
           if (link.match_format === 'handicap') return 'rgba(16, 185, 129, 0.6)';
           return 'rgba(107, 114, 128, 0.4)';
+        } else if (linkColorMode === 'league') {
+          if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.35)';
+          const primaryLeague = Array.isArray(link.leagues) && link.leagues.length > 0 ? link.leagues[0] : null;
+          return hexToRgba(getLeagueColor(primaryLeague), 0.65);
         } else {
           // relation (default)
           if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.3)';

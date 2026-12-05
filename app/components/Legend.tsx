@@ -1,12 +1,26 @@
 import React from 'react';
+import { getLeagueColor } from '../utils/leagues';
+import { LeagueOption } from '../hooks/useGraphData';
 
 interface LegendProps {
   selectedFormats: string[];
+  selectedLeagues: string[] | null;
+  availableLeagues: LeagueOption[];
   colorMode: 'group' | 'winRate' | 'views' | 'battles';
-  linkColorMode: 'relation' | 'battle_type' | 'format';
+  linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
 }
 
-export function Legend({ selectedFormats, colorMode, linkColorMode }: LegendProps) {
+export function Legend({
+  selectedFormats,
+  selectedLeagues,
+  availableLeagues,
+  colorMode,
+  linkColorMode,
+}: LegendProps) {
+  const legendLeagues =
+    selectedLeagues === null
+      ? availableLeagues
+      : availableLeagues.filter((l) => selectedLeagues.includes(l.name));
   return (
     <div className="absolute bottom-6 left-6 z-[55] pointer-events-none hidden md:flex flex-col gap-3 bg-transparent p-1 opacity-60">
       <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold pb-1">Legend</span>
@@ -122,6 +136,20 @@ export function Legend({ selectedFormats, colorMode, linkColorMode }: LegendProp
                 <div className="w-3 h-0.5 bg-[#10b981]"></div> Handicap
               </div>
             )}
+          </>
+        )}
+
+        {linkColorMode === 'league' && (
+          <>
+            {legendLeagues.map((league) => (
+              <div key={league.name} className="flex items-center gap-2 text-[10px] text-neutral-400">
+                <div
+                  className="w-3 h-0.5 shrink-0"
+                  style={{ backgroundColor: getLeagueColor(league.name) }}
+                ></div>
+                <span className="truncate max-w-[170px]">{league.name}</span>
+              </div>
+            ))}
           </>
         )}
       </div>

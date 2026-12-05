@@ -78,7 +78,12 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
       OPTIONAL MATCH (b)-[:HELD_AT]->(ev:Event)
       RETURN source.id AS source, target.id AS target, type(r) AS type, ev.year AS year, 
              CASE WHEN b.is_promo THEN 'promo' WHEN b.is_tryout THEN 'tryout' ELSE 'regular' END AS match_type, 
-             b.match_format AS match_format, b.name AS battle_name, b.view_count AS view_count, ev.event_name AS event_name, b.id AS battle_id, b.winner AS winner
+             b.match_format AS match_format, b.name AS battle_name, b.view_count AS view_count, ev.event_name AS event_name, b.id AS battle_id, b.winner AS winner,
+             CASE
+               WHEN ev.league_names IS NOT NULL AND size(ev.league_names) > 0 THEN ev.league_names
+               WHEN b.league_names IS NOT NULL AND size(b.league_names) > 0 THEN b.league_names
+               ELSE []
+             END AS leagues
 
       UNION
 
@@ -86,7 +91,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
       MATCH (source:Emcee)-[r:MEMBER_OF]->(target:Team)
       WHERE COALESCE(source.status, 'published') = 'published'
         AND COALESCE(target.status, 'published') = 'published'
-      RETURN source.id AS source, target.id AS target, 'MEMBER_OF' AS type, null AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, null AS battle_id, null AS winner
+      RETURN source.id AS source, target.id AS target, 'MEMBER_OF' AS type, null AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, null AS battle_id, null AS winner, [] AS leagues
     `);
 
     // 3. Process Nodes
@@ -117,6 +122,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     const links = linksRes.records.map(rec => {
       const yearRaw = rec.get('year');
       const viewRaw = rec.get('view_count');
+      const leaguesRaw = rec.get('leagues');
       return {
         source: rec.get('source'),
         target: rec.get('target'),
@@ -128,7 +134,8 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
         view_count: viewRaw != null ? (viewRaw.toNumber ? viewRaw.toNumber() : Number(viewRaw)) : null,
         event_name: rec.get('event_name') || null,
         battle_id: rec.get('battle_id') || null,
-        winner: rec.get('winner') || null
+        winner: rec.get('winner') || null,
+        leagues: Array.isArray(leaguesRaw) ? leaguesRaw.filter((v): v is string => typeof v === 'string' && v.length > 0) : []
       };
     });
 
