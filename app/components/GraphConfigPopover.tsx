@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { SlidersVertical } from 'lucide-react';
 import { GraphConfig } from '../hooks/useGraphConfig';
 
 interface GraphConfigPopoverProps {
@@ -150,14 +151,7 @@ export function GraphConfigPopover({
             : 'border-neutral-800 text-neutral-400 hover:text-white hover:border-neutral-700'
         }`}
       >
-        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth="2"
-            d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"
-          />
-        </svg>
+        <SlidersVertical className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
         <span>Config</span>
       </button>
     </div>

@@ -1,5 +1,6 @@
 import { login } from './actions'
 import Link from 'next/link'
+import { ArrowLeft } from 'lucide-react'
 
 export default async function LoginPage({
   searchParams,
@@ -54,9 +55,10 @@ export default async function LoginPage({
 
           <Link
             href="/"
-            className="text-center block text-[10px] text-[#555] hover:text-[#A3A3A3] uppercase tracking-wider mt-6 transition-colors"
+            className="inline-flex items-center justify-center gap-1.5 text-[10px] text-[#555] hover:text-[#A3A3A3] uppercase tracking-wider mt-6 transition-colors"
           >
-            &larr; Back to Graph
+            <ArrowLeft className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <span>Back to Graph</span>
           </Link>
         </form>
       </div>

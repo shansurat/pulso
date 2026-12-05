@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useEffect, useState } from 'react';
+import { Funnel, Search, TriangleExclamationPoint, X } from 'lucide-react';
 import { useGraphData, GraphData, GraphNode } from './hooks/useGraphData';
 import { useGraphConfig } from './hooks/useGraphConfig';
 import { SidebarControls } from './components/SidebarControls';
@@ -41,8 +42,8 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [hoveredLink, setHoveredLink] = useState<any | null>(null);
-  const [showNeighborLabels, setShowNeighborLabels] = useState<boolean>(false);
-  const [showBackgroundLinks, setShowBackgroundLinks] = useState<boolean>(false);
+  const [showNeighborLabels, setShowNeighborLabels] = useState<boolean>(true);
+  const [showBackgroundLinks, setShowBackgroundLinks] = useState<boolean>(true);
   const { config, updateConfig, resetConfig, isModified } = useGraphConfig();
 
   // Synchronize state and filter modifications with graph node selections
@@ -258,7 +259,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   if (!graphData || !graphData.nodes || graphData.nodes.length === 0) {
     return (
       <div className="absolute inset-0 flex flex-col items-center justify-center bg-black text-neutral-400 font-mono text-xs select-none">
-        <div className="text-red-500 text-lg mb-2">⚠</div>
+        <TriangleExclamationPoint className="w-6 h-6 text-red-500 mb-2" strokeWidth={1.75} aria-hidden="true" />
         <div className="tracking-widest uppercase text-neutral-200 mb-1 font-bold">Database Connection Offline</div>
         <div className="text-neutral-600 max-w-xs text-center leading-relaxed">
           The visualization engine was unable to establish a secure link to the graph network. Please verify that the Neo4j database is active and reload the page.
@@ -274,7 +275,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
       <div className="absolute top-6 left-1/2 -translate-x-1/2 z-[65] w-96 pointer-events-auto">
         <div className="relative">
           <div className="flex items-center bg-[#0d0d0d] border border-neutral-800 shadow-2xl px-3 py-2">
-            <span className="text-neutral-500 mr-2">🔍</span>
+            <Search className="w-3.5 h-3.5 text-neutral-500 mr-2 shrink-0" strokeWidth={2} aria-hidden="true" />
             <input
               type="text"
               placeholder="Search emcee or team..."
@@ -330,8 +331,17 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         />
 
       {/* Control Panel Menu Toggle for Mobile */}
-      <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="md:hidden absolute bottom-6 left-6 z-[60] w-10 h-10 rounded-md bg-[#121212]/30 backdrop-blur-md border border-white/5 flex items-center justify-center text-[#EFEFEF] opacity-60 hover:opacity-100 transition-all">
-        {isMobileMenuOpen ? <span className="text-xl">✕</span> : <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"></path></svg>}
+      <button
+        type="button"
+        onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+        aria-label={isMobileMenuOpen ? 'Close Filters' : 'Open Filters'}
+        className="md:hidden absolute bottom-6 left-6 z-[60] w-10 h-10 rounded-md bg-[#121212]/30 backdrop-blur-md border border-white/5 flex items-center justify-center text-[#EFEFEF] opacity-60 hover:opacity-100 transition-all cursor-pointer"
+      >
+        {isMobileMenuOpen ? (
+          <X className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
+        ) : (
+          <Funnel className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+        )}
       </button>
 
       {/* Sidebar Controls Panel */}

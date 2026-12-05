@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { ArrowLeft } from 'lucide-react';
 import { signOut } from '../login/actions';
 
 interface AdminShellProps {
@@ -48,8 +49,9 @@ export function AdminShell({ children, userEmail, role }: AdminShellProps) {
         </nav>
 
         <div className="p-4 border-t border-white/5">
-          <Link href="/" className="w-full text-left px-3 py-2 rounded-md text-xs tracking-wider uppercase text-[#888] hover:bg-white/[0.02] hover:text-[#EFEFEF] transition-all mb-2 block">
-            &larr; Public Page
+          <Link href="/" className="w-full text-left px-3 py-2 rounded-md text-xs tracking-wider uppercase text-[#888] hover:bg-white/[0.02] hover:text-[#EFEFEF] transition-all mb-2 flex items-center gap-1.5">
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <span>Public Page</span>
           </Link>
           <button
             onClick={async () => {

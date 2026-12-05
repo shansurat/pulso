@@ -1,5 +1,6 @@
 import React from 'react';
 import Image from 'next/image';
+import { ChevronDown } from 'lucide-react';
 import { renderStyledName } from '../utils/helpers';
 import { getLeagueColor } from '../utils/leagues';
 import { GraphNode, LeagueOption } from '../hooks/useGraphData';
@@ -112,9 +113,7 @@ export function SidebarControls({
             className="w-full text-left bg-transparent text-neutral-400 text-[10px] uppercase tracking-wider font-semibold py-1.5 px-2 rounded-none hover:text-white hover:bg-neutral-900 flex justify-between items-center transition-all duration-200"
           >
             <span>Leagues ({selectedLeagues === null ? 'All' : selectedLeagues.length})</span>
-            <svg className={`w-3 h-3 transition-transform duration-200 ${isLeagueDropdownOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${isLeagueDropdownOpen ? 'rotate-180' : ''}`} strokeWidth={2.5} aria-hidden="true" />
           </button>
 
           {isLeagueDropdownOpen && (
@@ -173,9 +172,7 @@ export function SidebarControls({
             className="w-full text-left bg-transparent text-neutral-400 text-[10px] uppercase tracking-wider font-semibold py-1.5 px-2 rounded-none hover:text-white hover:bg-neutral-900 flex justify-between items-center transition-all duration-200"
           >
             <span>Matchup Formats ({selectedFormats.length})</span>
-            <svg className={`w-3 h-3 transition-transform duration-200 ${isFormatDropdownOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
-            </svg>
+            <ChevronDown className={`w-3 h-3 transition-transform duration-200 ${isFormatDropdownOpen ? 'rotate-180' : ''}`} strokeWidth={2.5} aria-hidden="true" />
           </button>
 
           {isFormatDropdownOpen && (
