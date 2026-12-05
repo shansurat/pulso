@@ -2,9 +2,11 @@
 
 import { useRef, useEffect, useState } from 'react';
 import { useGraphData, GraphData, GraphNode } from './hooks/useGraphData';
+import { useGraphConfig } from './hooks/useGraphConfig';
 import { SidebarControls } from './components/SidebarControls';
 import { DetailOverlay } from './components/DetailOverlay';
 import { Legend } from './components/Legend';
+import { GraphConfigPopover } from './components/GraphConfigPopover';
 import { ThreeForceGraph } from './components/ThreeForceGraph';
 import { formatViews, renderStyledName } from './utils/helpers';
 
@@ -41,6 +43,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [hoveredLink, setHoveredLink] = useState<any | null>(null);
   const [showNeighborLabels, setShowNeighborLabels] = useState<boolean>(false);
   const [showBackgroundLinks, setShowBackgroundLinks] = useState<boolean>(false);
+  const { config, updateConfig, resetConfig, isModified } = useGraphConfig();
 
   // Synchronize state and filter modifications with graph node selections
   useEffect(() => {
@@ -385,6 +388,14 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         linkColorMode={linkColorMode}
       />
 
+      {/* Display Config Popover */}
+      <GraphConfigPopover
+        config={config}
+        isModified={isModified}
+        onUpdate={updateConfig}
+        onReset={resetConfig}
+      />
+
       {/* WebGL Scene Graph */}
       <ThreeForceGraph
         fgRef={fgRef}
@@ -399,6 +410,8 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         sizeBasis={sizeBasis}
         colorMode={colorMode}
         linkColorMode={linkColorMode}
+        linkThickness={config.linkThickness}
+        linkOpacity={config.linkOpacity}
         nodeStats={nodeStats}
         highlightNodes={highlightNodes}
         highlightLinks={highlightLinks}

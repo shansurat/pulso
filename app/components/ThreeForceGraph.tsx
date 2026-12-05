@@ -32,6 +32,15 @@ const TEAM_MATERIAL = new THREE.MeshLambertMaterial({
   opacity: 0.9,
 });
 
+const NOOP_RAYCAST = () => {};
+
+interface ThreeLinkObject {
+  __lineObj?: THREE.Object3D & {
+    __data?: GraphLink;
+    userData: Record<string, unknown>;
+  };
+}
+
 const interpolateHex = (hex1: string, hex2: string, t: number) => {
   const r1 = parseInt(hex1.slice(1, 3), 16), g1 = parseInt(hex1.slice(3, 5), 16), b1 = parseInt(hex1.slice(5, 7), 16);
   const r2 = parseInt(hex2.slice(1, 3), 16), g2 = parseInt(hex2.slice(3, 5), 16), b2 = parseInt(hex2.slice(5, 7), 16);
@@ -102,6 +111,8 @@ interface ThreeForceGraphProps {
   sizeBasis: 'battles' | 'views';
   colorMode: 'group' | 'winRate' | 'views' | 'battles';
   linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
+  linkThickness: number;
+  linkOpacity: number;
   nodeStats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }>;
   highlightNodes: Set<string>;
   highlightLinks: Set<any>;
@@ -129,6 +140,8 @@ function ThreeForceGraphComponent({
   sizeBasis,
   colorMode,
   linkColorMode,
+  linkThickness,
+  linkOpacity,
   nodeStats,
   highlightNodes,
   highlightLinks,
@@ -149,44 +162,13 @@ function ThreeForceGraphComponent({
   }, [displayData.nodes]);
 
   // --- LIVE STATE REF ---
-  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, nodeStats, hoveredNodeId, displayData, isCameraLocked, showBackgroundLinks });
+  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, isCameraLocked, showBackgroundLinks });
   useEffect(() => {
-    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, nodeStats, hoveredNodeId, displayData, isCameraLocked, showBackgroundLinks };
-  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, nodeStats, hoveredNodeId, displayData, isCameraLocked, showBackgroundLinks]);
+    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, isCameraLocked, showBackgroundLinks };
+  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, isCameraLocked, showBackgroundLinks]);
 
   // Flat array of active node groups to avoid full scene traversal
   const nodeGroupsRef = useRef<THREE.Group[]>([]);
-
-  // Clear array on data change to remove stale node groups
-  useEffect(() => {
-    nodeGroupsRef.current = [];
-    linkGroupRef.current = null;
-  }, [displayData]);
-
-  // Cache link group reference
-  const linkGroupRef = useRef<THREE.Group | null>(null);
-
-  // Helper to find the group containing all link lines in the Three.js scene without traversing
-  const getLinkGroup = useCallback((): THREE.Group | null => {
-    if (linkGroupRef.current) return linkGroupRef.current;
-
-    // Find the first active node group
-    const activeNodeGroup = nodeGroupsRef.current.find(obj => obj.parent !== null);
-    if (!activeNodeGroup) return null;
-
-    const nodeGroup = activeNodeGroup.parent;
-    const graphScene = nodeGroup?.parent;
-    if (!graphScene) return null;
-
-    // The linkGroup is the sibling of nodeGroup in graphScene.children
-    const foundGroup = graphScene.children.find(child => child !== nodeGroup && child.type === 'Group') as THREE.Group | undefined;
-    if (foundGroup) {
-      linkGroupRef.current = foundGroup;
-      return foundGroup;
-    }
-
-    return null;
-  }, []);
 
   // Track camera state to detect motion and pause/resume animation frames
   const lastCameraState = useRef({
@@ -245,100 +227,111 @@ function ThreeForceGraphComponent({
         }
       }
 
-      // Subgraph Foregrounding for Links
-      const linkGroup = getLinkGroup();
-      if (linkGroup) {
-        linkGroup.children.forEach((obj: any) => {
-          const link = obj.__data;
-          if (!link) return;
+      // Subgraph Foregrounding & Dynamic Thickness for Links
+      let missingLinkMeshes = false;
+      state.displayData.links.forEach((rawLink) => {
+        const link = rawLink as GraphLink & ThreeLinkObject;
+        const lineContainer = link.__lineObj;
+        if (!lineContainer) {
+          missingLinkMeshes = true;
+          return;
+        }
 
-          let targetRenderOrder = 0;
-          let targetDepthWrite = true;
-          if (state.selectedNodeId || state.selectedLink) {
-            if (state.highlightLinks.has(link)) {
-              targetRenderOrder = 10;
-              targetDepthWrite = true;
-            } else {
-              targetRenderOrder = 0;
-              targetDepthWrite = false;
-            }
+        const hasSelection = Boolean(state.selectedNodeId || state.selectedLink);
+        const isHighlighted = hasSelection ? state.highlightLinks.has(link) : false;
+        const isHiddenBackground = Boolean(hasSelection && !isHighlighted && !state.showBackgroundLinks);
+
+        if (lineContainer.visible !== !isHiddenBackground) {
+          lineContainer.visible = !isHiddenBackground;
+          needsNextFrame = true;
+        }
+
+        const meshObj = (
+          lineContainer.type === 'Group' && lineContainer.children.length > 0
+            ? lineContainer.children[0]
+            : lineContainer
+        ) as THREE.Mesh;
+
+        if (meshObj.type === 'Mesh') {
+          const isHoveredLink = state.hoveredLink === link;
+          const targetWidthScale = isHiddenBackground
+            ? 0.001
+            : hasSelection && !isHighlighted
+              ? state.linkThickness * 0.55
+              : isHoveredLink
+                ? state.linkThickness * 1.25
+                : state.linkThickness;
+
+          if (
+            Math.abs(meshObj.scale.x - targetWidthScale) > 0.005 ||
+            Math.abs(meshObj.scale.y - targetWidthScale) > 0.005
+          ) {
+            meshObj.scale.x = targetWidthScale;
+            meshObj.scale.y = targetWidthScale;
+            needsNextFrame = true;
           }
+        }
 
-          if (obj.renderOrder !== targetRenderOrder) {
-            obj.renderOrder = targetRenderOrder;
+        const targetRenderOrder = hasSelection && isHighlighted ? 10 : 0;
+        if (lineContainer.renderOrder !== targetRenderOrder) {
+          lineContainer.renderOrder = targetRenderOrder;
+          needsNextFrame = true;
+        }
+
+        if (!lineContainer.userData.originalRaycast) {
+          lineContainer.userData.originalRaycast = lineContainer.raycast;
+        }
+        if (hasSelection && !isHighlighted) {
+          lineContainer.raycast = NOOP_RAYCAST;
+        } else {
+          lineContainer.raycast = lineContainer.userData.originalRaycast as typeof lineContainer.raycast;
+        }
+
+        if (meshObj.material) {
+          const currentMat = Array.isArray(meshObj.material) ? meshObj.material[0] : meshObj.material;
+          if (currentMat && !currentMat.userData?.isPulsoClone) {
+            const newMat = currentMat.clone();
+            newMat.userData = {
+              ...newMat.userData,
+              isPulsoClone: true,
+              baseOpacity: currentMat.opacity,
+            };
+            meshObj.material = Array.isArray(meshObj.material) ? [newMat] : newMat;
             needsNextFrame = true;
           }
 
-          if (obj.material) {
-            if (!obj.userData.clonedMaterial) {
-              const origMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-              if (origMat) {
-                const newMat = origMat.clone();
-                if (Array.isArray(obj.material)) {
-                  obj.material = [newMat];
-                } else {
-                  obj.material = newMat;
-                }
-                obj.userData.clonedMaterial = true;
-                obj.userData.baseOpacity = newMat.opacity;
-              }
+          const mat = Array.isArray(meshObj.material) ? meshObj.material[0] : meshObj.material;
+          if (mat) {
+            const baseOpacity = typeof mat.userData?.baseOpacity === 'number' ? mat.userData.baseOpacity : 0.2;
+            const targetOpacity = hasSelection && !isHighlighted
+              ? (state.showBackgroundLinks ? 0.06 * state.linkOpacity : 0.0)
+              : isHighlighted
+                ? Math.min(1, Math.max(baseOpacity, 0.35) * state.linkOpacity)
+                : baseOpacity * state.linkOpacity;
+            const targetDepthWrite = targetOpacity >= 0.99;
+
+            if (mat.depthTest !== true) {
+              mat.depthTest = true;
+              mat.needsUpdate = true;
+              needsNextFrame = true;
             }
-
-            const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-            if (mat) {
-              if (mat.depthTest !== true) {
-                mat.depthTest = true;
-                mat.needsUpdate = true;
-                needsNextFrame = true;
-              }
-              if (mat.depthWrite !== targetDepthWrite) {
-                mat.depthWrite = targetDepthWrite;
-                mat.needsUpdate = true;
-                needsNextFrame = true;
-              }
-
-              let distance = 1000;
-              if (link.source && link.target && link.source.x !== undefined && link.target.x !== undefined) {
-                const centerX = (link.source.x + link.target.x) / 2;
-                const centerY = (link.source.y + link.target.y) / 2;
-                const centerZ = (link.source.z + link.target.z) / 2;
-                distance = camPos.distanceTo(new THREE.Vector3(centerX, centerY, centerZ));
-              }
-
-              let distanceScale = 1.0;
-              if (distance < 1200) {
-                distanceScale = Math.max(0.05, Math.pow(distance / 1200, 1.5));
-              }
-
-              let opacityMultiplier = distanceScale;
-              const hasSelection = state.selectedNodeId || state.selectedLink;
-              const isHighlighted = hasSelection ? state.highlightLinks.has(link) : false;
-
-              if (!obj.userData.originalRaycast) {
-                obj.userData.originalRaycast = obj.raycast;
-              }
-
-              let targetOpacity = (obj.userData.baseOpacity || 0.3) * opacityMultiplier;
-
-              if (hasSelection && !isHighlighted) {
-                targetOpacity = state.showBackgroundLinks ? 0.18 : 0.0;
-                obj.raycast = () => { }; // Disable all interaction
-              } else if (isHighlighted) {
-                opacityMultiplier = 1.0;
-                obj.raycast = obj.userData.originalRaycast; // Restore interaction
-              } else {
-                obj.raycast = obj.userData.originalRaycast; // Restore interaction
-              }
-
-              if (Math.abs(mat.opacity - targetOpacity) > 0.01) {
-                mat.opacity = targetOpacity;
-                mat.transparent = true;
-                mat.needsUpdate = true;
-                needsNextFrame = true;
-              }
+            if (mat.depthWrite !== targetDepthWrite) {
+              mat.depthWrite = targetDepthWrite;
+            }
+            if (!mat.transparent && targetOpacity < 1) {
+              mat.transparent = true;
+              mat.needsUpdate = true;
+            }
+            if (Math.abs(mat.opacity - targetOpacity) > 0.005) {
+              mat.opacity = targetOpacity;
+              needsNextFrame = true;
             }
           }
-        });
+        }
+      });
+
+      if (missingLinkMeshes) {
+        needsNextFrame = true;
       }
 
       // Build a map of fresh node references from displayData to avoid O(N^2) search
@@ -613,7 +606,7 @@ function ThreeForceGraphComponent({
     };
 
     frameId = requestAnimationFrame(updateSpritePositions);
-  }, [fgRef, getLinkGroup]);
+  }, [fgRef]);
 
   // Hook up OrbitControls listener to trigger animation frame requests when the user drags the camera
   useEffect(() => {
@@ -640,16 +633,20 @@ function ThreeForceGraphComponent({
     };
   }, [fgRef, triggerUpdate]);
 
-  // Wake up render loop when visual props or highlight state change
+  // Wake up render loop when visual props or highlight state change,
+  // including a short follow-up after Kapsule's 1ms debounced digest.
   useEffect(() => {
     triggerUpdate();
-  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, highlightNodes, highlightLinks, isCameraLocked, showBackgroundLinks, triggerUpdate]);
+    const timer = window.setTimeout(triggerUpdate, 30);
+    return () => window.clearTimeout(timer);
+  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, highlightNodes, highlightLinks, isCameraLocked, showBackgroundLinks, triggerUpdate]);
 
   // Reset local list of node groups and trigger frame request on new dataset
   useEffect(() => {
     nodeGroupsRef.current = [];
-    linkGroupRef.current = null;
     triggerUpdate();
+    const timer = window.setTimeout(triggerUpdate, 30);
+    return () => window.clearTimeout(timer);
   }, [displayData, triggerUpdate]);
 
   // Initial trigger after graph engine is fully initialized
@@ -807,6 +804,67 @@ function ThreeForceGraphComponent({
     `;
   }, []);
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handleLinkColor = useCallback((link: any) => {
+    if (selectedNodeId || selectedLink) {
+      if (highlightLinks.has(link)) {
+        if (link.type === 'MEMBER_OF') return '#0ea5e9';
+        if (link.type === 'WON') return '#4ade80';
+        if (link.type === 'LOST') return '#f87171';
+        if (link.type === 'DEFEATED') {
+          const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
+          return sourceId === selectedNodeId ? '#4ade80' : '#f87171';
+        }
+        return '#FFFFFF';
+      }
+      return showBackgroundLinks ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0,0,0,0)';
+    }
+
+    if (linkColorMode === 'battle_type') {
+      if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.6)';
+      if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.6)';
+      if (link.match_type === 'tryout') return 'rgba(59, 130, 246, 0.6)';
+      return 'rgba(107, 114, 128, 0.4)';
+    } else if (linkColorMode === 'format') {
+      if (link.match_format === '2v2') return 'rgba(168, 85, 247, 0.6)';
+      if (link.match_format === 'royal_rumble') return 'rgba(234, 179, 8, 0.6)';
+      if (link.match_format === '3way') return 'rgba(236, 72, 153, 0.6)';
+      if (link.match_format === '3v3' || link.match_format === '5v5') return 'rgba(59, 130, 246, 0.6)';
+      if (link.match_format === 'handicap') return 'rgba(16, 185, 129, 0.6)';
+      return 'rgba(107, 114, 128, 0.4)';
+    } else if (linkColorMode === 'league') {
+      if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.35)';
+      const primaryLeague = Array.isArray(link.leagues) && link.leagues.length > 0 ? link.leagues[0] : null;
+      return hexToRgba(getLeagueColor(primaryLeague), 0.65);
+    } else {
+      // relation (default)
+      if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.3)';
+      if (link.type === 'WON') return 'rgba(74, 222, 128, 0.6)';
+      if (link.type === 'LOST') return 'rgba(248, 113, 113, 0.4)';
+      if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.4)';
+      if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.4)';
+      return '#6b7280';
+    }
+  }, [selectedNodeId, selectedLink, highlightLinks, showBackgroundLinks, linkColorMode]);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handleLinkDirectionalParticles = useCallback((link: any) => {
+    const isHovered = hoveredLink === link;
+    if ((selectedNodeId || selectedLink) && highlightLinks.has(link)) return link.type === 'MEMBER_OF' ? 2 : 4;
+    if (isHovered) return 4;
+    return 0;
+  }, [hoveredLink, selectedNodeId, selectedLink, highlightLinks]);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handleLinkDirectionalParticleSpeed = useCallback((link: any) => {
+    const isHovered = hoveredLink === link;
+    if ((selectedNodeId || selectedLink) && highlightLinks.has(link)) {
+      return link.type === 'MEMBER_OF' ? 0.005 : -0.003;
+    }
+    if (isHovered) return link.type === 'MEMBER_OF' ? 0.008 : -0.006;
+    return 0;
+  }, [hoveredLink, selectedNodeId, selectedLink, highlightLinks]);
+
   return (
     <ForceGraph3D
       ref={fgRef}
@@ -864,73 +922,13 @@ function ThreeForceGraphComponent({
 
       nodeThreeObject={handleNodeThreeObject}
 
-      linkColor={(link: any) => {
-        if (selectedNodeId || selectedLink) {
-          if (highlightLinks.has(link)) {
-            if (link.type === 'MEMBER_OF') return '#0ea5e9';
-            if (link.type === 'WON') return '#4ade80';
-            if (link.type === 'LOST') return '#f87171';
-            if (link.type === 'DEFEATED') {
-              const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-              return sourceId === selectedNodeId ? '#4ade80' : '#f87171';
-            }
-            return '#FFFFFF';
-          }
-          return showBackgroundLinks ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0,0,0,0)';
-        }
+      linkColor={handleLinkColor}
+      linkWidth={1.5}
 
-        if (linkColorMode === 'battle_type') {
-          if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.6)';
-          if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.6)';
-          if (link.match_type === 'tryout') return 'rgba(59, 130, 246, 0.6)';
-          return 'rgba(107, 114, 128, 0.4)';
-        } else if (linkColorMode === 'format') {
-          if (link.match_format === '2v2') return 'rgba(168, 85, 247, 0.6)';
-          if (link.match_format === 'royal_rumble') return 'rgba(234, 179, 8, 0.6)';
-          if (link.match_format === '3way') return 'rgba(236, 72, 153, 0.6)';
-          if (link.match_format === '3v3' || link.match_format === '5v5') return 'rgba(59, 130, 246, 0.6)';
-          if (link.match_format === 'handicap') return 'rgba(16, 185, 129, 0.6)';
-          return 'rgba(107, 114, 128, 0.4)';
-        } else if (linkColorMode === 'league') {
-          if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.35)';
-          const primaryLeague = Array.isArray(link.leagues) && link.leagues.length > 0 ? link.leagues[0] : null;
-          return hexToRgba(getLeagueColor(primaryLeague), 0.65);
-        } else {
-          // relation (default)
-          if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.3)';
-          if (link.type === 'WON') return 'rgba(74, 222, 128, 0.6)';
-          if (link.type === 'LOST') return 'rgba(248, 113, 113, 0.4)';
-          if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.4)';
-          if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.4)';
-          return '#6b7280';
-        }
-      }}
-      linkWidth={(link: any) => {
-        if (selectedNodeId || selectedLink) {
-          return highlightLinks.has(link) ? 1.5 : (showBackgroundLinks ? 0.8 : 0);
-        }
-        return 1.5;
-      }}
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      linkDirectionalArrowLength={() => 0}
+      linkDirectionalArrowLength={0}
       linkDirectionalArrowRelPos={1}
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      linkDirectionalParticles={(link: any) => {
-        const isHovered = hoveredLink === link;
-        if ((selectedNodeId || selectedLink) && highlightLinks.has(link)) return link.type === 'MEMBER_OF' ? 2 : 4;
-        if (isHovered) return 4;
-        return 0;
-      }}
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      linkDirectionalParticleSpeed={(link: any) => {
-        const isHovered = hoveredLink === link;
-        if ((selectedNodeId || selectedLink) && highlightLinks.has(link)) {
-          return link.type === 'MEMBER_OF' ? 0.005 : -0.003;
-        }
-        if (isHovered) return link.type === 'MEMBER_OF' ? 0.008 : -0.006;
-        return 0;
-      }}
+      linkDirectionalParticles={handleLinkDirectionalParticles}
+      linkDirectionalParticleSpeed={handleLinkDirectionalParticleSpeed}
     />
   );
 }
