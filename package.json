@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "neo4j:sync": "node scripts/resync-neo4j.mjs full",
+    "neo4j:views": "node scripts/resync-neo4j.mjs views"
   },
   "dependencies": {
     "@supabase/ssr": "^0.10.3",

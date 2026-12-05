@@ -54,6 +54,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     // 1. Fetch Nodes (Distinguishing individual Emcees vs Teams)
     const nodesRes = await session.run(`
       MATCH (n:Emcee)
+      WHERE COALESCE(n.status, 'published') = 'published'
       OPTIONAL MATCH (n)-[r:DEFEATED|BATTLED]-()
       WITH n, count(r) AS battleCount
       RETURN n.id AS id, 
@@ -69,8 +70,11 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     const linksRes = await session.run(`
       /* Arm 1: Combat relationships (Who fought/defeated whom) */
       MATCH (source:Emcee)-[r:DEFEATED|BATTLED]->(target:Emcee)
-      WHERE type(r) = 'DEFEATED' OR (type(r) = 'BATTLED' AND source.id < target.id)
+      WHERE (type(r) = 'DEFEATED' OR (type(r) = 'BATTLED' AND source.id < target.id))
+        AND COALESCE(source.status, 'published') = 'published'
+        AND COALESCE(target.status, 'published') = 'published'
       MATCH (b:Battle {id: r.battle_id})
+      WHERE COALESCE(b.status, 'published') = 'published'
       OPTIONAL MATCH (b)-[:HELD_AT]->(ev:Event)
       RETURN source.id AS source, target.id AS target, type(r) AS type, ev.year AS year, 
              CASE WHEN b.is_promo THEN 'promo' WHEN b.is_tryout THEN 'tryout' ELSE 'regular' END AS match_type, 
@@ -80,6 +84,8 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
 
       /* Arm 2: Team Structure (Which individual Emcees belong to which Team node) */
       MATCH (source:Emcee)-[r:MEMBER_OF]->(target:Team)
+      WHERE COALESCE(source.status, 'published') = 'published'
+        AND COALESCE(target.status, 'published') = 'published'
       RETURN source.id AS source, target.id AS target, 'MEMBER_OF' AS type, null AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, null AS battle_id, null AS winner
     `);
 

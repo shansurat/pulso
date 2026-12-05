@@ -1,48 +1,42 @@
-'use strict'
 'use server'
 
-import { revalidatePath } from 'next/cache'
-import { redirect } from 'next/navigation'
-import { createClient } from '@/utils/supabase/server'
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { createClient } from '@/utils/supabase/server';
+import { getSupabaseServerClient } from '@/lib/supabase-admin';
 
 export async function login(formData: FormData) {
-  const supabase = await createClient()
+  const supabase = await createClient();
 
-  const data = {
+  const credentials = {
     email: formData.get('email') as string,
     password: formData.get('password') as string,
+  };
+
+  const { data, error } = await supabase.auth.signInWithPassword(credentials);
+
+  if (error || !data.user) {
+    redirect('/login?message=Could not authenticate user');
   }
 
-  const { error } = await supabase.auth.signInWithPassword(data)
+  const adminDb = getSupabaseServerClient() ?? supabase;
+  const { data: profile } = await adminDb
+    .from('profiles')
+    .select('role')
+    .eq('id', data.user.id)
+    .maybeSingle();
 
-  if (error) {
-    redirect('/login?message=Could not authenticate user')
+  if (profile?.role !== 'admin' && profile?.role !== 'superadmin') {
+    await supabase.auth.signOut();
+    redirect('/login?message=Admin privileges required');
   }
 
-  revalidatePath('/', 'layout')
-  redirect('/admin')
-}
-
-export async function signup(formData: FormData) {
-  const supabase = await createClient()
-
-  const data = {
-    email: formData.get('email') as string,
-    password: formData.get('password') as string,
-  }
-
-  const { error } = await supabase.auth.signUp(data)
-
-  if (error) {
-    redirect('/login?message=Could not authenticate user')
-  }
-
-  revalidatePath('/', 'layout')
-  redirect('/admin')
+  revalidatePath('/', 'layout');
+  redirect('/admin');
 }
 
 export async function signOut() {
-  const supabase = await createClient()
-  await supabase.auth.signOut()
-  redirect('/login')
+  const supabase = await createClient();
+  await supabase.auth.signOut();
+  redirect('/login');
 }

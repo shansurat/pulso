@@ -2,7 +2,9 @@
 
 import { revalidatePath } from 'next/cache';
 import { getNeo4jSession } from '@/lib/neo4j';
-import { supabase } from '@/lib/supabase';
+import { getSupabaseServerClient } from '@/lib/supabase-admin';
+import { supabase as anonSupabase } from '@/lib/supabase';
+import { requireAdminUser } from '@/lib/admin-auth';
 import { invalidateFreshGraphCache, readGraphCacheHealth } from '@/lib/graph-cache';
 import {
   pingNeo4jKeepAlive,
@@ -10,9 +12,19 @@ import {
   pingSupabaseKeepAlive,
   readNeo4jKeepAliveStatus,
 } from '@/lib/keepalive';
+import {
+  getSyncDriftReport,
+  refreshAllViewCounts,
+  syncAllFromSupabase,
+  syncSingleBattle,
+  syncSingleEmcee,
+  syncSingleEvent,
+} from '@/lib/neo4j-sync';
 import { fetchGraphDataForVisualization } from '@/app/actions';
 
 export async function getNeo4jStats() {
+  await requireAdminUser();
+
   const session = getNeo4jSession('READ');
   try {
     const nodeRes = await session.run(`
@@ -25,14 +37,14 @@ export async function getNeo4jStats() {
       RETURN type(r) AS type, count(r) AS count
     `);
 
-    const nodes = nodeRes.records.map(rec => ({
+    const nodes = nodeRes.records.map((rec) => ({
       label: rec.get('label'),
-      count: rec.get('count').toNumber()
+      count: rec.get('count').toNumber(),
     }));
 
-    const relationships = relRes.records.map(rec => ({
+    const relationships = relRes.records.map((rec) => ({
       type: rec.get('type'),
-      count: rec.get('count').toNumber()
+      count: rec.get('count').toNumber(),
     }));
 
     return { success: true, data: { nodes, relationships } };
@@ -45,12 +57,15 @@ export async function getNeo4jStats() {
 }
 
 export async function getSyncLogs() {
+  await requireAdminUser();
+
   try {
-    const { data, error } = await supabase
+    const client = getSupabaseServerClient() ?? anonSupabase;
+    const { data, error } = await client
       .from('neo4j_sync_logs')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(10);
+      .limit(20);
 
     if (error) throw error;
 
@@ -65,15 +80,20 @@ export async function getSyncLogs() {
 }
 
 export async function getInfrastructureHealth() {
-  const [neo4j, cache] = await Promise.all([
+  await requireAdminUser();
+
+  const [neo4j, cache, drift] = await Promise.all([
     readNeo4jKeepAliveStatus(),
     readGraphCacheHealth(),
+    getSyncDriftReport(),
   ]);
 
-  return { neo4j, cache };
+  return { neo4j, cache, drift };
 }
 
 export async function triggerKeepAliveAction() {
+  await requireAdminUser();
+
   const [neo4j, supabasePing, redisPing] = await Promise.all([
     pingNeo4jKeepAlive(),
     pingSupabaseKeepAlive(),
@@ -93,6 +113,8 @@ export async function triggerKeepAliveAction() {
 }
 
 export async function refreshGraphCacheAction() {
+  await requireAdminUser();
+
   await invalidateFreshGraphCache();
   const result = await fetchGraphDataForVisualization({ bypassFreshCache: true });
 
@@ -112,5 +134,78 @@ export async function refreshGraphCacheAction() {
     message: result.isStale
       ? `Neo4j is unavailable; kept serving fallback snapshot (${nodeCount} nodes).`
       : `Graph cache & persistent snapshot rebuilt (${nodeCount} nodes).`,
+  };
+}
+
+export async function runFullSyncAction(options?: { publishedOnly?: boolean }) {
+  await requireAdminUser();
+
+  const summary = await syncAllFromSupabase({ publishedOnly: options?.publishedOnly });
+
+  revalidatePath('/');
+  revalidatePath('/admin');
+
+  if (!summary.ok) {
+    return {
+      ok: false,
+      message: `Full sync failed: ${summary.error ?? 'Unknown error'}`,
+      summary,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Full sync completed in ${(summary.durationMs / 1000).toFixed(1)}s: ${summary.emceesSynced} emcees, ${summary.teamsSynced} teams, ${summary.battlesSynced} battles, ${summary.eventsSynced} events (+${summary.edgesMerged}/-${summary.edgesRemoved} edges, ${summary.nodesPruned} pruned).`,
+    summary,
+  };
+}
+
+export async function runViewRefreshAction() {
+  await requireAdminUser();
+
+  const summary = await refreshAllViewCounts();
+
+  revalidatePath('/');
+  revalidatePath('/admin');
+
+  if (!summary.ok) {
+    return {
+      ok: false,
+      message: `View refresh failed: ${summary.error ?? 'Unknown error'}`,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `Updated ${summary.battlesUpdated} battles and ${summary.combatantsUpdated} combatants in ${(summary.durationMs / 1000).toFixed(1)}s.`,
+  };
+}
+
+export async function runTargetedSyncAction(
+  entityType: 'battle' | 'emcee' | 'event',
+  identifier: string
+) {
+  await requireAdminUser();
+
+  const summary =
+    entityType === 'battle'
+      ? await syncSingleBattle(identifier)
+      : entityType === 'emcee'
+        ? await syncSingleEmcee(identifier)
+        : await syncSingleEvent(identifier);
+
+  revalidatePath('/');
+  revalidatePath('/admin');
+
+  if (!summary.ok) {
+    return {
+      ok: false,
+      message: `Targeted ${entityType} sync failed: ${summary.error ?? 'Unknown error'}`,
+    };
+  }
+
+  return {
+    ok: true,
+    message: `${entityType.toUpperCase()} "${summary.label}" ${summary.action} in ${(summary.durationMs / 1000).toFixed(1)}s.`,
   };
 }
