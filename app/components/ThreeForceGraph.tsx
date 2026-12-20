@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
-import { formatSeparators, formatViews } from '../utils/helpers';
+import { formatSeparators, formatViews, renderStyledName } from '../utils/helpers';
 import { getLeagueColor, hexToRgba } from '../utils/leagues';
 import { GraphNode, GraphLink } from '../hooks/useGraphData';
 
@@ -33,6 +33,14 @@ const TEAM_MATERIAL = new THREE.MeshLambertMaterial({
 });
 
 const NOOP_RAYCAST = () => {};
+
+const TOOLTIP_WORLD_CENTER = new THREE.Vector3();
+const TOOLTIP_CAM_UP = new THREE.Vector3();
+const TOOLTIP_EDGE_POS = new THREE.Vector3();
+const TOOLTIP_NDC = new THREE.Vector3();
+const TOOLTIP_GAP_PX = 8;
+const TOOLTIP_CARET_HEIGHT_PX = 7;
+const TOOLTIP_MARGIN_PX = 12;
 
 interface ThreeLinkObject {
   __lineObj?: THREE.Object3D & {
@@ -161,14 +169,33 @@ function ThreeForceGraphComponent({
     return new Set(emcees.slice(0, 30).map(n => n.id));
   }, [displayData.nodes]);
 
+  // Derive active hovered node (excluding invisible Battle hubs)
+  const hoveredNode = useMemo(() => {
+    if (!hoveredNodeId) return null;
+    const node = displayData.nodes.find((n) => n.id === hoveredNodeId);
+    if (!node || node.group === 'Battle') return null;
+    return node;
+  }, [hoveredNodeId, displayData.nodes]);
+
   // --- LIVE STATE REF ---
-  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, isCameraLocked, showBackgroundLinks });
+  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks });
   useEffect(() => {
-    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, isCameraLocked, showBackgroundLinks };
-  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, isCameraLocked, showBackgroundLinks]);
+    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks };
+  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks]);
 
   // Flat array of active node groups to avoid full scene traversal
   const nodeGroupsRef = useRef<THREE.Group[]>([]);
+
+  // Refs for direct DOM positioning of the anchored node hover tooltip (no per-frame React renders)
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const tooltipArrowRef = useRef<HTMLDivElement>(null);
+  const lastTooltipStateRef = useRef({
+    visible: false,
+    x: -9999,
+    y: -9999,
+    arrowX: -9999,
+    flipped: false,
+  });
 
   // Track camera state to detect motion and pause/resume animation frames
   const lastCameraState = useRef({
@@ -598,6 +625,134 @@ function ThreeForceGraphComponent({
         }
       });
 
+      // Position anchored node hover tooltip directly beneath (or above near bottom edge) the hovered 3D node
+      const tooltipEl = tooltipRef.current;
+      const arrowEl = tooltipArrowRef.current;
+      if (tooltipEl && arrowEl) {
+        const lastTip = lastTooltipStateRef.current;
+        const activeHoverId = state.hoveredNodeId;
+        const isHoverSelectable = Boolean(
+          activeHoverId && (
+            !(state.selectedNodeId || state.selectedLink) ||
+            state.selectedNodeId === activeHoverId ||
+            state.highlightNodes.has(activeHoverId)
+          )
+        );
+        const hoveredGroup = isHoverSelectable
+          ? nodeGroupsRef.current.find((g) => g.userData?.node?.id === activeHoverId && g.parent !== null)
+          : undefined;
+        const hoveredMesh = hoveredGroup?.getObjectByName('node-mesh') as THREE.Mesh | undefined;
+        const hoveredData = hoveredGroup?.userData?.node;
+
+        if (!hoveredGroup || !hoveredMesh || !hoveredData || hoveredData.group === 'Battle') {
+          if (lastTip.visible) {
+            tooltipEl.style.opacity = '0';
+            lastTip.visible = false;
+          }
+        } else {
+          const canvasWidth = state.dimensions.width;
+          const canvasHeight = state.dimensions.height;
+          const tooltipWidth = tooltipEl.offsetWidth;
+          const tooltipHeight = tooltipEl.offsetHeight;
+
+          hoveredGroup.getWorldPosition(TOOLTIP_WORLD_CENTER);
+          TOOLTIP_NDC.copy(TOOLTIP_WORLD_CENTER).project(camera);
+
+          const inClipDepth = TOOLTIP_NDC.z >= -1 && TOOLTIP_NDC.z <= 1;
+          const screenX = (TOOLTIP_NDC.x * 0.5 + 0.5) * canvasWidth;
+          const centerScreenY = (-TOOLTIP_NDC.y * 0.5 + 0.5) * canvasHeight;
+
+          const nodeRadius = hoveredMesh.scale.x || 1;
+          TOOLTIP_CAM_UP.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+
+          TOOLTIP_EDGE_POS.copy(TOOLTIP_WORLD_CENTER)
+            .addScaledVector(TOOLTIP_CAM_UP, -nodeRadius)
+            .project(camera);
+          const bottomY = Math.max(centerScreenY, (-TOOLTIP_EDGE_POS.y * 0.5 + 0.5) * canvasHeight);
+          const visualRadiusPx = bottomY - centerScreenY;
+
+          const isOffScreen =
+            !inClipDepth ||
+            tooltipWidth === 0 ||
+            screenX < -visualRadiusPx ||
+            screenX > canvasWidth + visualRadiusPx ||
+            centerScreenY < -visualRadiusPx ||
+            centerScreenY > canvasHeight + visualRadiusPx;
+
+          if (isOffScreen) {
+            if (lastTip.visible) {
+              tooltipEl.style.opacity = '0';
+              lastTip.visible = false;
+            }
+          } else {
+            const belowTopY = bottomY + TOOLTIP_GAP_PX + TOOLTIP_CARET_HEIGHT_PX;
+            const fitsBelow = belowTopY + tooltipHeight + TOOLTIP_MARGIN_PX <= canvasHeight;
+
+            let flipped = false;
+            let bubbleTopY = belowTopY;
+
+            if (!fitsBelow) {
+              TOOLTIP_EDGE_POS.copy(TOOLTIP_WORLD_CENTER)
+                .addScaledVector(TOOLTIP_CAM_UP, nodeRadius)
+                .project(camera);
+              const topY = Math.min(centerScreenY, (-TOOLTIP_EDGE_POS.y * 0.5 + 0.5) * canvasHeight);
+              const aboveTopY = topY - TOOLTIP_GAP_PX - TOOLTIP_CARET_HEIGHT_PX - tooltipHeight;
+
+              if (aboveTopY >= TOOLTIP_MARGIN_PX || (canvasHeight - (belowTopY + tooltipHeight) < aboveTopY)) {
+                flipped = true;
+                bubbleTopY = Math.max(TOOLTIP_MARGIN_PX, aboveTopY);
+              } else {
+                bubbleTopY = Math.max(TOOLTIP_MARGIN_PX, Math.min(canvasHeight - TOOLTIP_MARGIN_PX - tooltipHeight, belowTopY));
+              }
+            }
+
+            const halfW = tooltipWidth / 2;
+            const minCenterX = Math.min(canvasWidth / 2, TOOLTIP_MARGIN_PX + halfW);
+            const maxCenterX = Math.max(canvasWidth / 2, canvasWidth - TOOLTIP_MARGIN_PX - halfW);
+            const bubbleCenterX = Math.max(minCenterX, Math.min(maxCenterX, screenX));
+            const bubbleLeftX = bubbleCenterX - halfW;
+
+            const minCaretX = Math.min(halfW, 12);
+            const maxCaretX = Math.max(halfW, tooltipWidth - 12);
+            const caretOffsetX = Math.max(minCaretX, Math.min(maxCaretX, screenX - bubbleLeftX));
+
+            if (
+              !lastTip.visible ||
+              lastTip.flipped !== flipped ||
+              Math.abs(lastTip.x - bubbleLeftX) > 0.25 ||
+              Math.abs(lastTip.y - bubbleTopY) > 0.25 ||
+              Math.abs(lastTip.arrowX - caretOffsetX) > 0.25
+            ) {
+              tooltipEl.style.transform = `translate3d(${bubbleLeftX}px, ${bubbleTopY}px, 0)`;
+              tooltipEl.style.opacity = '1';
+              arrowEl.style.left = `${caretOffsetX}px`;
+
+              if (flipped) {
+                arrowEl.style.top = '';
+                arrowEl.style.bottom = '-5.5px';
+                arrowEl.style.borderTopWidth = '0px';
+                arrowEl.style.borderLeftWidth = '0px';
+                arrowEl.style.borderBottomWidth = '1px';
+                arrowEl.style.borderRightWidth = '1px';
+              } else {
+                arrowEl.style.bottom = '';
+                arrowEl.style.top = '-5.5px';
+                arrowEl.style.borderBottomWidth = '0px';
+                arrowEl.style.borderRightWidth = '0px';
+                arrowEl.style.borderTopWidth = '1px';
+                arrowEl.style.borderLeftWidth = '1px';
+              }
+
+              lastTip.visible = true;
+              lastTip.flipped = flipped;
+              lastTip.x = bubbleLeftX;
+              lastTip.y = bubbleTopY;
+              lastTip.arrowX = caretOffsetX;
+            }
+          }
+        }
+      }
+
       if (needsNextFrame) {
         frameId = requestAnimationFrame(updateSpritePositions);
       } else {
@@ -639,7 +794,7 @@ function ThreeForceGraphComponent({
     triggerUpdate();
     const timer = window.setTimeout(triggerUpdate, 30);
     return () => window.clearTimeout(timer);
-  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, highlightNodes, highlightLinks, isCameraLocked, showBackgroundLinks, triggerUpdate]);
+  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, highlightNodes, highlightLinks, dimensions, isCameraLocked, showBackgroundLinks, triggerUpdate]);
 
   // Reset local list of node groups and trigger frame request on new dataset
   useEffect(() => {
@@ -721,28 +876,6 @@ function ThreeForceGraphComponent({
 
     return group;
   }, [topAnchorNodeIds]);
-
-  const handleNodeLabel = useCallback((node: any) => {
-    const groupColor = node.group === 'Team' ? '#38bdf8' : node.group === 'Event' ? '#eab308' : '#a3a3a3';
-    const formattedName = formatSeparators(node.name);
-    return `
-      <div style="
-        background: rgba(13, 13, 13, 0.95);
-        border: 1px solid #262626;
-        padding: 8px 12px;
-        color: #e5e5e5;
-        font-family: ui-sans-serif, system-ui, sans-serif;
-        font-size: 12px;
-        border-radius: 0px;
-      ">
-        <div style="font-weight: 600; color: #ffffff;">${formattedName}</div>
-        <div style="font-size: 9px; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.05em; color: ${groupColor}; font-weight: 700;">
-          ${node.group}
-        </div>
-        ${node.hometown ? `<div style="font-size: 10px; color: #737373; margin-top: 2px;">${node.hometown}</div>` : ''}
-      </div>
-    `;
-  }, []);
 
   const handleLinkLabel = useCallback((link: any) => {
     if (link.type === 'MEMBER_OF') {
@@ -866,70 +999,101 @@ function ThreeForceGraphComponent({
   }, [hoveredLink, selectedNodeId, selectedLink, highlightLinks]);
 
   return (
-    <ForceGraph3D
-      ref={fgRef}
-      width={dimensions.width}
-      height={dimensions.height}
-      graphData={displayData}
-      backgroundColor="#000000"
-      warmupTicks={0}
-      cooldownTicks={25}
-      cooldownTime={1500}
-      onEngineTick={triggerUpdate}
+    <>
+      <ForceGraph3D
+        ref={fgRef}
+        width={dimensions.width}
+        height={dimensions.height}
+        graphData={displayData}
+        backgroundColor="#000000"
+        warmupTicks={0}
+        cooldownTicks={25}
+        cooldownTime={1500}
+        onEngineTick={triggerUpdate}
 
-      nodeLabel={(node: any) => {
-        if ((selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) return '';
-        return handleNodeLabel(node);
-      }}
-      linkLabel={(link: any) => {
-        if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) return '';
-        return handleLinkLabel(link);
-      }}
+        nodeLabel={() => ''}
+        linkLabel={(link: any) => {
+          if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) return '';
+          return handleLinkLabel(link);
+        }}
 
-      onNodeClick={(node: any) => {
-        if ((selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) {
-          // Do nothing, entirely non-interactive
-          return;
-        }
-        handleSearchSelect(node);
-      }}
-      onNodeHover={(node: any) => {
-        if (node && (selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) {
-          setHoveredNodeId(null);
-          return;
-        }
-        setHoveredNodeId(node ? node.id : null);
-      }}
-      onLinkHover={(link: any) => {
-        if (link && (selectedNodeId || selectedLink) && !highlightLinks.has(link)) {
-          setHoveredLink(null);
-          return;
-        }
-        setHoveredLink(link);
-      }}
-      onBackgroundClick={() => {
-        setSelectedNodeId(null);
-        setSelectedLink(null);
-      }}
-      onLinkClick={(link: any) => {
-        if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) {
-          // Do nothing, entirely non-interactive
-          return;
-        }
-        setSelectedLink(link);
-        setSelectedNodeId(null);
-      }}
+        onNodeClick={(node: any) => {
+          if ((selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) {
+            // Do nothing, entirely non-interactive
+            return;
+          }
+          handleSearchSelect(node);
+        }}
+        onNodeHover={(node: any) => {
+          if (node && (selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) {
+            setHoveredNodeId(null);
+            return;
+          }
+          setHoveredNodeId(node ? node.id : null);
+        }}
+        onLinkHover={(link: any) => {
+          if (link && (selectedNodeId || selectedLink) && !highlightLinks.has(link)) {
+            setHoveredLink(null);
+            return;
+          }
+          setHoveredLink(link);
+        }}
+        onBackgroundClick={() => {
+          setSelectedNodeId(null);
+          setSelectedLink(null);
+        }}
+        onLinkClick={(link: any) => {
+          if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) {
+            // Do nothing, entirely non-interactive
+            return;
+          }
+          setSelectedLink(link);
+          setSelectedNodeId(null);
+        }}
 
-      nodeThreeObject={handleNodeThreeObject}
+        nodeThreeObject={handleNodeThreeObject}
 
-      linkColor={handleLinkColor}
-      linkWidth={1.5}
+        linkColor={handleLinkColor}
+        linkWidth={1.5}
 
-      linkDirectionalArrowLength={0}
-      linkDirectionalArrowRelPos={1}
-      linkDirectionalParticles={handleLinkDirectionalParticles}
-      linkDirectionalParticleSpeed={handleLinkDirectionalParticleSpeed}
-    />
+        linkDirectionalArrowLength={0}
+        linkDirectionalArrowRelPos={1}
+        linkDirectionalParticles={handleLinkDirectionalParticles}
+        linkDirectionalParticleSpeed={handleLinkDirectionalParticleSpeed}
+      />
+
+      {/* Anchored single-line node hover tooltip (positioned directly via refs in rAF loop) */}
+      <div
+        ref={tooltipRef}
+        role="tooltip"
+        aria-hidden={!hoveredNode}
+        className="absolute top-0 left-0 z-[58] pointer-events-none select-none opacity-0 will-change-transform"
+        style={{
+          transform: 'translate3d(-9999px, -9999px, 0)',
+          filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.85)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7))',
+        }}
+      >
+        <div className="relative bg-neutral-800 border border-neutral-700 rounded-none px-2.5 py-1.5 font-sans text-[12px] font-semibold leading-none tracking-[0.01em] text-white whitespace-nowrap max-w-[min(360px,calc(100vw-24px))]">
+          <div className="relative z-10 truncate">
+            {hoveredNode ? renderStyledName(hoveredNode.name, 'text-neutral-400') : null}
+          </div>
+          <div
+            ref={tooltipArrowRef}
+            aria-hidden="true"
+            className="absolute w-[10px] h-[10px] bg-neutral-800 border-solid border-neutral-700"
+            style={{
+              left: '50%',
+              top: '-5.5px',
+              transform: 'translateX(-50%) rotate(45deg)',
+              borderTopWidth: '1px',
+              borderLeftWidth: '1px',
+              borderBottomWidth: '0px',
+              borderRightWidth: '0px',
+            }}
+          />
+        </div>
+      </div>
+    </>
   );
 }
 

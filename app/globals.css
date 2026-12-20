@@ -49,3 +49,10 @@ body {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
 }
+
+/* Reset float-tooltip outer wrapper so link tooltips render flush without a rounded halo */
+div.float-tooltip-kap {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}

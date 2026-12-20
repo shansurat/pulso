@@ -23,7 +23,10 @@ export const formatSeparators = (text: string) => {
   return formatted;
 };
 
-export const renderStyledName = (text: string) => {
+export const renderStyledName = (
+  text: string,
+  separatorClassName = 'text-neutral-500/60'
+) => {
   if (!text) return null;
   // Replace " & " with " / "
   const cleanText = text.replaceAll(' & ', ' / ');
@@ -42,12 +45,12 @@ export const renderStyledName = (text: string) => {
               <span key={tIdx}>
                 <span className="whitespace-nowrap">{name}</span>
                 {tIdx < teamParts.length - 1 && (
-                  <span className="text-neutral-500/60 font-light mx-1">/</span>
+                  <span className={`${separatorClassName} font-light mx-1`}>/</span>
                 )}
               </span>
             ))}
             {bIdx < battleParts.length - 1 && (
-              <span className="text-neutral-500/60 font-medium italic lowercase mx-1.5">vs</span>
+              <span className={`${separatorClassName} font-medium italic lowercase mx-1.5`}>vs</span>
             )}
           </span>
         );
