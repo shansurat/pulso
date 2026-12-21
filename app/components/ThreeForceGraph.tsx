@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
 import { formatSeparators, formatViews, renderStyledName } from '../utils/helpers';
 import { getLeagueColor, hexToRgba } from '../utils/leagues';
+import { DUO_HALF_SEPARATION, DUO_LOBE_RADIUS, createDuoMoleculeGeometry } from '../utils/geometries';
 import { GraphNode, GraphLink } from '../hooks/useGraphData';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
@@ -20,19 +21,21 @@ const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
 const SHARED_SPHERE_GEOMETRY = new THREE.SphereGeometry(1, 16, 16);
 const SHARED_OCTAHEDRON_GEOMETRY = new THREE.OctahedronGeometry(1);
 const SHARED_DODECAHEDRON_GEOMETRY = new THREE.DodecahedronGeometry(1);
+const SHARED_DUO_MOLECULE_GEOMETRY = createDuoMoleculeGeometry();
 
 const BATTLE_MATERIAL = new THREE.MeshLambertMaterial({
   color: '#eab308',
   transparent: true,
   opacity: 0.9,
 });
-const TEAM_MATERIAL = new THREE.MeshLambertMaterial({
-  color: '#38bdf8',
-  transparent: true,
-  opacity: 0.9,
-});
 
 const NOOP_RAYCAST = () => {};
+
+const UNIT_X = new THREE.Vector3(1, 0, 0);
+const DUO_FALLBACK_AXIS = new THREE.Vector3(0.85, 0.40, 0.34).normalize();
+const DUO_DIR = new THREE.Vector3();
+const DUO_WORLD_AXIS = new THREE.Vector3();
+const SPRITE_CAM_UP = new THREE.Vector3();
 
 const TOOLTIP_WORLD_CENTER = new THREE.Vector3();
 const TOOLTIP_CAM_UP = new THREE.Vector3();
@@ -41,6 +44,57 @@ const TOOLTIP_NDC = new THREE.Vector3();
 const TOOLTIP_GAP_PX = 8;
 const TOOLTIP_CARET_HEIGHT_PX = 7;
 const TOOLTIP_MARGIN_PX = 12;
+
+const TEAM_SCALE_MIN = 2.6;
+const TEAM_SCALE_BASE = 2.0;
+const TEAM_SCALE_SPAN = 5.5;
+const TEAM_SCALE_MAX = 7.5;
+const TEAM_BATTLES_REF = 8;
+const TEAM_VIEWS_REF = 100_000_000;
+
+function computeNodeTargetScale(
+  node: Pick<GraphNode, 'group' | 'total_views' | 'battleCount'>,
+  sizeBasis: 'battles' | 'views'
+): number {
+  if (node.group === 'Battle') {
+    return 2.0;
+  }
+
+  if (node.group === 'Team') {
+    if (sizeBasis === 'views') {
+      const views = Math.max(0, node.total_views ?? 0);
+      return Math.max(
+        TEAM_SCALE_MIN,
+        Math.min(TEAM_SCALE_MAX, TEAM_SCALE_BASE + Math.pow(views / TEAM_VIEWS_REF, 0.4) * TEAM_SCALE_SPAN)
+      );
+    }
+    const battles = Math.max(0, node.battleCount ?? 0);
+    return Math.max(
+      TEAM_SCALE_MIN,
+      Math.min(TEAM_SCALE_MAX, TEAM_SCALE_BASE + Math.pow(battles / TEAM_BATTLES_REF, 0.65) * TEAM_SCALE_SPAN)
+    );
+  }
+
+  if (sizeBasis === 'views') {
+    const views = Math.max(0, node.total_views ?? 0);
+    // Map 0 to 300M views on a steeper curve up to size 12.0 to make differences more obvious
+    return Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(views / 300_000_000, 0.4) * 11.0));
+  }
+  const battles = Math.max(0, node.battleCount ?? 0);
+  // Map 0 to 40 battles on a steeper curve up to size 12.0 to make differences more obvious
+  return Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(battles / 40, 0.6) * 11.0));
+}
+
+function getNodeVerticalRadius(
+  mesh: THREE.Mesh,
+  camUp: THREE.Vector3,
+  scaleOverride?: number
+): number {
+  const scale = scaleOverride ?? (mesh.scale.x || 1);
+  if (!mesh.userData.isDuoMolecule) return scale;
+  DUO_WORLD_AXIS.set(1, 0, 0).applyQuaternion(mesh.quaternion);
+  return (DUO_HALF_SEPARATION * Math.abs(DUO_WORLD_AXIS.dot(camUp)) + DUO_LOBE_RADIUS) * scale;
+}
 
 interface ThreeLinkObject {
   __lineObj?: THREE.Object3D & {
@@ -365,6 +419,9 @@ function ThreeForceGraphComponent({
       const nodeMap = new Map<string, any>();
       state.displayData.nodes.forEach((n: any) => nodeMap.set(n.id, n));
 
+      // Compute camera up-vector once per frame for SpriteText offsets and duo support heights
+      SPRITE_CAM_UP.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+
       nodeGroupsRef.current.forEach((obj) => {
         if (obj.parent === null) return; // Skip unattached nodes, three-forcegraph will attach them shortly
 
@@ -469,21 +526,7 @@ function ThreeForceGraphComponent({
         }
 
         // Scale node geometry
-        let targetScale = 1.0;
-        if (node.group === 'Battle') {
-          targetScale = 2.0;
-        } else {
-          let basisVal = 0;
-          if (state.sizeBasis === 'views') {
-            basisVal = node.total_views ?? 0;
-            // Map 0 to 300M views on a steeper curve up to size 12.0 to make differences more obvious
-            targetScale = Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(basisVal / 300000000, 0.4) * 11.0));
-          } else {
-            basisVal = node.battleCount ?? 0;
-            // Map 0 to 40 battles on a steeper curve up to size 12.0 to make differences more obvious
-            targetScale = Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(basisVal / 40, 0.6) * 11.0));
-          }
-        }
+        const targetScale = computeNodeTargetScale(node, state.sizeBasis);
 
 
 
@@ -518,6 +561,41 @@ function ThreeForceGraphComponent({
           needsNextFrame = true;
         }
 
+        // Orient 2-member Team O2 molecules along the live 3D vector between their two member emcees
+        if (mesh.userData.isDuoMolecule) {
+          const memberIds: string[] | undefined = node.memberIds;
+          const nodeA = memberIds && memberIds.length === 2 ? nodeMap.get(memberIds[0]) : undefined;
+          const nodeB = memberIds && memberIds.length === 2 ? nodeMap.get(memberIds[1]) : undefined;
+
+          if (
+            nodeA && nodeB &&
+            typeof nodeA.x === 'number' && typeof nodeA.y === 'number' && typeof nodeA.z === 'number' &&
+            typeof nodeB.x === 'number' && typeof nodeB.y === 'number' && typeof nodeB.z === 'number'
+          ) {
+            DUO_DIR.set(nodeB.x - nodeA.x, nodeB.y - nodeA.y, nodeB.z - nodeA.z);
+            if (DUO_DIR.lengthSq() > 1e-4) {
+              DUO_DIR.normalize();
+              if (DUO_DIR.x < 0) DUO_DIR.negate();
+            } else {
+              DUO_DIR.copy(DUO_FALLBACK_AXIS);
+            }
+          } else {
+            DUO_DIR.copy(DUO_FALLBACK_AXIS);
+          }
+
+          if (
+            Math.abs((mesh.userData.lastAxisX ?? 1) - DUO_DIR.x) > 0.001 ||
+            Math.abs((mesh.userData.lastAxisY ?? 0) - DUO_DIR.y) > 0.001 ||
+            Math.abs((mesh.userData.lastAxisZ ?? 0) - DUO_DIR.z) > 0.001
+          ) {
+            mesh.quaternion.setFromUnitVectors(UNIT_X, DUO_DIR);
+            mesh.userData.lastAxisX = DUO_DIR.x;
+            mesh.userData.lastAxisY = DUO_DIR.y;
+            mesh.userData.lastAxisZ = DUO_DIR.z;
+            needsNextFrame = true;
+          }
+        }
+
         // Text labels visibility
         if (!state.showLabels) {
           if (sprite.visible) {
@@ -528,7 +606,7 @@ function ThreeForceGraphComponent({
         }
 
         const distance = Math.max(10, camPos.distanceTo(obj.position));
-        const nodeHeight = targetScale;
+        const nodeHeight = getNodeVerticalRadius(mesh, SPRITE_CAM_UP, targetScale);
         let targetVisible = false;
         let tgtColor = '#e5e5e5';
         let tgtHeight = 5.5;
@@ -618,10 +696,7 @@ function ThreeForceGraphComponent({
             needsNextFrame = true;
           }
 
-          const upVector = new THREE.Vector3();
-          upVector.setFromMatrixColumn(camera.matrixWorld, 1);
-          upVector.normalize().multiplyScalar(sprite.userData.currentY);
-          sprite.position.copy(upVector);
+          sprite.position.copy(SPRITE_CAM_UP).multiplyScalar(sprite.userData.currentY);
         }
       });
 
@@ -662,8 +737,8 @@ function ThreeForceGraphComponent({
           const screenX = (TOOLTIP_NDC.x * 0.5 + 0.5) * canvasWidth;
           const centerScreenY = (-TOOLTIP_NDC.y * 0.5 + 0.5) * canvasHeight;
 
-          const nodeRadius = hoveredMesh.scale.x || 1;
           TOOLTIP_CAM_UP.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+          const nodeRadius = getNodeVerticalRadius(hoveredMesh, TOOLTIP_CAM_UP);
 
           TOOLTIP_EDGE_POS.copy(TOOLTIP_WORLD_CENTER)
             .addScaledVector(TOOLTIP_CAM_UP, -nodeRadius)
@@ -823,7 +898,9 @@ function ThreeForceGraphComponent({
     const isAnchor = topAnchorNodeIds.has(node.id);
     group.userData = { node, isAnchor };
 
-    // Select material based on group
+    // Select material & geometry based on group (2-member Teams use O2 molecule geometry;
+    // every Team gets its own MeshLambertMaterial so selection dimming/opacity never leaks across Teams)
+    const isDuoMolecule = node.group === 'Team' && (node.memberIds?.length ?? 0) === 2;
     let geometry: THREE.BufferGeometry = SHARED_SPHERE_GEOMETRY;
     let color = '#a3a3a3';
     let material: THREE.Material;
@@ -833,9 +910,13 @@ function ThreeForceGraphComponent({
       color = '#eab308';
       material = BATTLE_MATERIAL;
     } else if (node.group === 'Team') {
-      geometry = SHARED_DODECAHEDRON_GEOMETRY;
+      geometry = isDuoMolecule ? SHARED_DUO_MOLECULE_GEOMETRY : SHARED_DODECAHEDRON_GEOMETRY;
       color = '#38bdf8';
-      material = TEAM_MATERIAL;
+      material = new THREE.MeshLambertMaterial({
+        color,
+        transparent: true,
+        opacity: 0.9,
+      });
     } else {
       material = new THREE.MeshLambertMaterial({
         color,
@@ -846,7 +927,16 @@ function ThreeForceGraphComponent({
 
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = 'node-mesh';
-    mesh.userData = { currentColor: color };
+    mesh.userData = {
+      currentColor: color,
+      isDuoMolecule,
+      lastAxisX: DUO_FALLBACK_AXIS.x,
+      lastAxisY: DUO_FALLBACK_AXIS.y,
+      lastAxisZ: DUO_FALLBACK_AXIS.z,
+    };
+    if (isDuoMolecule) {
+      mesh.quaternion.setFromUnitVectors(UNIT_X, DUO_FALLBACK_AXIS);
+    }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);

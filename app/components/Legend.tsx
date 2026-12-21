@@ -59,9 +59,18 @@ export function Legend({
         <div className="flex items-center gap-2 text-[10px] text-neutral-400">
           <div className="w-2 h-2 rounded-full border border-neutral-700"></div> Individual Emcee
         </div>
-        {selectedFormats.some(f => f !== '1v1') && (
+        {selectedFormats.some(f => f === '2v2' || f === 'handicap') && (
           <div className="flex items-center gap-2 text-[10px] text-neutral-400">
-            <div className="w-2 h-2 rounded-none border border-neutral-700 bg-[#38bdf8]"></div> Team
+            <svg viewBox="0 0 14 9" className="w-3.5 h-2.5 shrink-0" aria-hidden="true">
+              <circle cx="4.5" cy="4.5" r="3.5" fill="#38bdf8" />
+              <circle cx="9.5" cy="4.5" r="3.5" fill="#38bdf8" />
+            </svg>
+            <span>Team (Duo)</span>
+          </div>
+        )}
+        {selectedFormats.some(f => f === '3v3' || f === '5v5' || f === 'handicap') && (
+          <div className="flex items-center gap-2 text-[10px] text-neutral-400">
+            <div className="w-2 h-2 rounded-none border border-neutral-700 bg-[#38bdf8]"></div> Team (3+)
           </div>
         )}
         {(selectedFormats.includes('royal_rumble') || selectedFormats.includes('3way')) && (

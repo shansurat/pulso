@@ -13,6 +13,7 @@ export interface GraphNode {
   y?: number;
   z?: number;
   battleCount?: number;
+  memberIds?: string[];
 }
 
 export interface GraphLink {
@@ -318,7 +319,8 @@ export function useGraphData({
       }
       return {
         ...node,
-        battleCount: trueCount
+        battleCount: trueCount,
+        ...(node.group === 'Team' ? { memberIds: teamMembers[node.id] ?? [] } : {}),
       };
     });
 
