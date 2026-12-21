@@ -4,7 +4,15 @@ import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
 import { formatSeparators, formatViews, renderStyledName } from '../utils/helpers';
 import { getLeagueColor, hexToRgba } from '../utils/leagues';
-import { DUO_HALF_SEPARATION, DUO_LOBE_RADIUS, createDuoMoleculeGeometry } from '../utils/geometries';
+import {
+  DUO_HALF_SEPARATION,
+  DUO_LOBE_RADIUS,
+  TRIO_LOBE_CENTERS,
+  TRIO_LOBE_RADIUS,
+  createDuoMoleculeGeometry,
+  createTrioMoleculeGeometry,
+  getTeamNodeColor,
+} from '../utils/geometries';
 import { GraphNode, GraphLink } from '../hooks/useGraphData';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
@@ -22,6 +30,7 @@ const SHARED_SPHERE_GEOMETRY = new THREE.SphereGeometry(1, 16, 16);
 const SHARED_OCTAHEDRON_GEOMETRY = new THREE.OctahedronGeometry(1);
 const SHARED_DODECAHEDRON_GEOMETRY = new THREE.DodecahedronGeometry(1);
 const SHARED_DUO_MOLECULE_GEOMETRY = createDuoMoleculeGeometry();
+const SHARED_TRIO_MOLECULE_GEOMETRY = createTrioMoleculeGeometry();
 
 const BATTLE_MATERIAL = new THREE.MeshLambertMaterial({
   color: '#eab308',
@@ -35,6 +44,18 @@ const UNIT_X = new THREE.Vector3(1, 0, 0);
 const DUO_FALLBACK_AXIS = new THREE.Vector3(0.85, 0.40, 0.34).normalize();
 const DUO_DIR = new THREE.Vector3();
 const DUO_WORLD_AXIS = new THREE.Vector3();
+const TRIO_FALLBACK_QUAT = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35, 0.45, 0.2));
+const TRIO_TARGET_QUAT = new THREE.Quaternion();
+const TRIO_BASIS = new THREE.Matrix4();
+const TRIO_CENTROID = new THREE.Vector3();
+const TRIO_U = new THREE.Vector3();
+const TRIO_V = new THREE.Vector3();
+const TRIO_W = new THREE.Vector3();
+const TRIO_AB = new THREE.Vector3();
+const TRIO_AC = new THREE.Vector3();
+const INV_QUAT = new THREE.Quaternion();
+const LOCAL_DIR = new THREE.Vector3();
+const NEG_CAM_UP = new THREE.Vector3();
 const SPRITE_CAM_UP = new THREE.Vector3();
 
 const TOOLTIP_WORLD_CENTER = new THREE.Vector3();
@@ -85,15 +106,28 @@ function computeNodeTargetScale(
   return Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(battles / 40, 0.6) * 11.0));
 }
 
-function getNodeVerticalRadius(
+function getNodeDirectionalExtent(
   mesh: THREE.Mesh,
-  camUp: THREE.Vector3,
+  worldDir: THREE.Vector3,
   scaleOverride?: number
 ): number {
   const scale = scaleOverride ?? (mesh.scale.x || 1);
-  if (!mesh.userData.isDuoMolecule) return scale;
-  DUO_WORLD_AXIS.set(1, 0, 0).applyQuaternion(mesh.quaternion);
-  return (DUO_HALF_SEPARATION * Math.abs(DUO_WORLD_AXIS.dot(camUp)) + DUO_LOBE_RADIUS) * scale;
+  const shape = mesh.userData.nodeShape as 'duo' | 'trio' | undefined;
+  if (shape === 'duo') {
+    DUO_WORLD_AXIS.set(1, 0, 0).applyQuaternion(mesh.quaternion);
+    return (DUO_HALF_SEPARATION * Math.abs(DUO_WORLD_AXIS.dot(worldDir)) + DUO_LOBE_RADIUS) * scale;
+  }
+  if (shape === 'trio') {
+    INV_QUAT.copy(mesh.quaternion).invert();
+    LOCAL_DIR.copy(worldDir).applyQuaternion(INV_QUAT);
+    let maxProj = -Infinity;
+    for (let i = 0; i < TRIO_LOBE_CENTERS.length; i++) {
+      const proj = TRIO_LOBE_CENTERS[i].dot(LOCAL_DIR);
+      if (proj > maxProj) maxProj = proj;
+    }
+    return (maxProj + TRIO_LOBE_RADIUS) * scale;
+  }
+  return scale;
 }
 
 interface ThreeLinkObject {
@@ -542,13 +576,13 @@ function ThreeForceGraphComponent({
         if (state.selectedNodeId || state.selectedLink) {
           if (!isCenter && !isHighlighted) targetColorStr = '#333333';
           else if (node.group === 'Battle') targetColorStr = '#eab308';
-          else if (node.group === 'Team') targetColorStr = '#38bdf8';
+          else if (node.group === 'Team') targetColorStr = getTeamNodeColor(node.memberIds?.length ?? 0);
           else if (state.colorMode === 'views') targetColorStr = getViewsColor(node.total_views ?? 0);
           else if (state.colorMode === 'battles') targetColorStr = getBattlesColor(node.battleCount ?? 0);
           else targetColorStr = state.colorMode === 'winRate' ? getWinRateColor(state.nodeStats[node.id]?.winRate ?? 0.5) : '#a3a3a3';
         } else {
           if (node.group === 'Battle') targetColorStr = '#eab308';
-          else if (node.group === 'Team') targetColorStr = '#38bdf8';
+          else if (node.group === 'Team') targetColorStr = getTeamNodeColor(node.memberIds?.length ?? 0);
           else if (state.colorMode === 'views') targetColorStr = getViewsColor(node.total_views ?? 0);
           else if (state.colorMode === 'battles') targetColorStr = getBattlesColor(node.battleCount ?? 0);
           else targetColorStr = state.colorMode === 'winRate' ? getWinRateColor(state.nodeStats[node.id]?.winRate ?? 0.5) : '#a3a3a3';
@@ -562,7 +596,7 @@ function ThreeForceGraphComponent({
         }
 
         // Orient 2-member Team O2 molecules along the live 3D vector between their two member emcees
-        if (mesh.userData.isDuoMolecule) {
+        if (mesh.userData.nodeShape === 'duo') {
           const memberIds: string[] | undefined = node.memberIds;
           const nodeA = memberIds && memberIds.length === 2 ? nodeMap.get(memberIds[0]) : undefined;
           const nodeB = memberIds && memberIds.length === 2 ? nodeMap.get(memberIds[1]) : undefined;
@@ -594,6 +628,48 @@ function ThreeForceGraphComponent({
             mesh.userData.lastAxisZ = DUO_DIR.z;
             needsNextFrame = true;
           }
+        } else if (mesh.userData.nodeShape === 'trio') {
+          // Orient 3-member Team trimer onto the live 3D plane defined by its three member emcees
+          const memberIds: string[] | undefined = node.memberIds;
+          const nodeA = memberIds && memberIds.length === 3 ? nodeMap.get(memberIds[0]) : undefined;
+          const nodeB = memberIds && memberIds.length === 3 ? nodeMap.get(memberIds[1]) : undefined;
+          const nodeC = memberIds && memberIds.length === 3 ? nodeMap.get(memberIds[2]) : undefined;
+
+          let aligned = false;
+          if (
+            nodeA && nodeB && nodeC &&
+            typeof nodeA.x === 'number' && typeof nodeA.y === 'number' && typeof nodeA.z === 'number' &&
+            typeof nodeB.x === 'number' && typeof nodeB.y === 'number' && typeof nodeB.z === 'number' &&
+            typeof nodeC.x === 'number' && typeof nodeC.y === 'number' && typeof nodeC.z === 'number'
+          ) {
+            TRIO_CENTROID.set(
+              (nodeA.x + nodeB.x + nodeC.x) / 3,
+              (nodeA.y + nodeB.y + nodeC.y) / 3,
+              (nodeA.z + nodeB.z + nodeC.z) / 3
+            );
+            TRIO_AB.set(nodeB.x - nodeA.x, nodeB.y - nodeA.y, nodeB.z - nodeA.z);
+            TRIO_AC.set(nodeC.x - nodeA.x, nodeC.y - nodeA.y, nodeC.z - nodeA.z);
+            TRIO_W.crossVectors(TRIO_AB, TRIO_AC);
+            TRIO_U.set(nodeA.x - TRIO_CENTROID.x, nodeA.y - TRIO_CENTROID.y, nodeA.z - TRIO_CENTROID.z);
+
+            if (TRIO_W.lengthSq() > 1e-4 && TRIO_U.lengthSq() > 1e-4) {
+              TRIO_W.normalize();
+              TRIO_U.normalize();
+              TRIO_V.crossVectors(TRIO_W, TRIO_U).normalize();
+              TRIO_BASIS.makeBasis(TRIO_U, TRIO_V, TRIO_W);
+              TRIO_TARGET_QUAT.setFromRotationMatrix(TRIO_BASIS);
+              aligned = true;
+            }
+          }
+
+          if (!aligned) {
+            TRIO_TARGET_QUAT.copy(TRIO_FALLBACK_QUAT);
+          }
+
+          if (Math.abs(mesh.quaternion.dot(TRIO_TARGET_QUAT)) < 0.999998) {
+            mesh.quaternion.copy(TRIO_TARGET_QUAT);
+            needsNextFrame = true;
+          }
         }
 
         // Text labels visibility
@@ -606,7 +682,7 @@ function ThreeForceGraphComponent({
         }
 
         const distance = Math.max(10, camPos.distanceTo(obj.position));
-        const nodeHeight = getNodeVerticalRadius(mesh, SPRITE_CAM_UP, targetScale);
+        const nodeHeight = getNodeDirectionalExtent(mesh, SPRITE_CAM_UP, targetScale);
         let targetVisible = false;
         let tgtColor = '#e5e5e5';
         let tgtHeight = 5.5;
@@ -738,10 +814,11 @@ function ThreeForceGraphComponent({
           const centerScreenY = (-TOOLTIP_NDC.y * 0.5 + 0.5) * canvasHeight;
 
           TOOLTIP_CAM_UP.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-          const nodeRadius = getNodeVerticalRadius(hoveredMesh, TOOLTIP_CAM_UP);
+          NEG_CAM_UP.copy(TOOLTIP_CAM_UP).negate();
+          const bottomRadius = getNodeDirectionalExtent(hoveredMesh, NEG_CAM_UP);
 
           TOOLTIP_EDGE_POS.copy(TOOLTIP_WORLD_CENTER)
-            .addScaledVector(TOOLTIP_CAM_UP, -nodeRadius)
+            .addScaledVector(TOOLTIP_CAM_UP, -bottomRadius)
             .project(camera);
           const bottomY = Math.max(centerScreenY, (-TOOLTIP_EDGE_POS.y * 0.5 + 0.5) * canvasHeight);
           const visualRadiusPx = bottomY - centerScreenY;
@@ -767,8 +844,9 @@ function ThreeForceGraphComponent({
             let bubbleTopY = belowTopY;
 
             if (!fitsBelow) {
+              const topRadius = getNodeDirectionalExtent(hoveredMesh, TOOLTIP_CAM_UP);
               TOOLTIP_EDGE_POS.copy(TOOLTIP_WORLD_CENTER)
-                .addScaledVector(TOOLTIP_CAM_UP, nodeRadius)
+                .addScaledVector(TOOLTIP_CAM_UP, topRadius)
                 .project(camera);
               const topY = Math.min(centerScreenY, (-TOOLTIP_EDGE_POS.y * 0.5 + 0.5) * canvasHeight);
               const aboveTopY = topY - TOOLTIP_GAP_PX - TOOLTIP_CARET_HEIGHT_PX - tooltipHeight;
@@ -898,9 +976,11 @@ function ThreeForceGraphComponent({
     const isAnchor = topAnchorNodeIds.has(node.id);
     group.userData = { node, isAnchor };
 
-    // Select material & geometry based on group (2-member Teams use O2 molecule geometry;
-    // every Team gets its own MeshLambertMaterial so selection dimming/opacity never leaks across Teams)
-    const isDuoMolecule = node.group === 'Team' && (node.memberIds?.length ?? 0) === 2;
+    // Select material & geometry based on group (2-member Teams use O2 duo, 3-member Teams use
+    // equilateral 3-sphere trimer; every Team gets its own MeshLambertMaterial so selection dimming never leaks)
+    const memberCount = node.group === 'Team' ? (node.memberIds?.length ?? 0) : 0;
+    const nodeShape: 'duo' | 'trio' | undefined =
+      memberCount === 2 ? 'duo' : memberCount === 3 ? 'trio' : undefined;
     let geometry: THREE.BufferGeometry = SHARED_SPHERE_GEOMETRY;
     let color = '#a3a3a3';
     let material: THREE.Material;
@@ -910,8 +990,13 @@ function ThreeForceGraphComponent({
       color = '#eab308';
       material = BATTLE_MATERIAL;
     } else if (node.group === 'Team') {
-      geometry = isDuoMolecule ? SHARED_DUO_MOLECULE_GEOMETRY : SHARED_DODECAHEDRON_GEOMETRY;
-      color = '#38bdf8';
+      geometry =
+        nodeShape === 'duo'
+          ? SHARED_DUO_MOLECULE_GEOMETRY
+          : nodeShape === 'trio'
+            ? SHARED_TRIO_MOLECULE_GEOMETRY
+            : SHARED_DODECAHEDRON_GEOMETRY;
+      color = getTeamNodeColor(memberCount);
       material = new THREE.MeshLambertMaterial({
         color,
         transparent: true,
@@ -929,13 +1014,15 @@ function ThreeForceGraphComponent({
     mesh.name = 'node-mesh';
     mesh.userData = {
       currentColor: color,
-      isDuoMolecule,
+      nodeShape,
       lastAxisX: DUO_FALLBACK_AXIS.x,
       lastAxisY: DUO_FALLBACK_AXIS.y,
       lastAxisZ: DUO_FALLBACK_AXIS.z,
     };
-    if (isDuoMolecule) {
+    if (nodeShape === 'duo') {
       mesh.quaternion.setFromUnitVectors(UNIT_X, DUO_FALLBACK_AXIS);
+    } else if (nodeShape === 'trio') {
+      mesh.quaternion.copy(TRIO_FALLBACK_QUAT);
     }
     mesh.castShadow = true;
     mesh.receiveShadow = true;

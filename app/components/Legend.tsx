@@ -1,5 +1,6 @@
 import React from 'react';
 import { getLeagueColor } from '../utils/leagues';
+import { TEAM_NODE_COLORS } from '../utils/geometries';
 import { LeagueOption } from '../hooks/useGraphData';
 
 interface LegendProps {
@@ -62,15 +63,28 @@ export function Legend({
         {selectedFormats.some(f => f === '2v2' || f === 'handicap') && (
           <div className="flex items-center gap-2 text-[10px] text-neutral-400">
             <svg viewBox="0 0 14 9" className="w-3.5 h-2.5 shrink-0" aria-hidden="true">
-              <circle cx="4.5" cy="4.5" r="3.5" fill="#38bdf8" />
-              <circle cx="9.5" cy="4.5" r="3.5" fill="#38bdf8" />
+              <circle cx="4.5" cy="4.5" r="3.5" fill={TEAM_NODE_COLORS.duo} />
+              <circle cx="9.5" cy="4.5" r="3.5" fill={TEAM_NODE_COLORS.duo} />
             </svg>
             <span>Team (Duo)</span>
           </div>
         )}
-        {selectedFormats.some(f => f === '3v3' || f === '5v5' || f === 'handicap') && (
+        {selectedFormats.some(f => f === '3v3' || f === 'handicap') && (
           <div className="flex items-center gap-2 text-[10px] text-neutral-400">
-            <div className="w-2 h-2 rounded-none border border-neutral-700 bg-[#38bdf8]"></div> Team (3+)
+            <svg viewBox="0 0 14 13" className="w-3.5 h-3 shrink-0" aria-hidden="true">
+              <circle cx="7" cy="4.6" r="3.2" fill={TEAM_NODE_COLORS.trio} />
+              <circle cx="4.75" cy="8.5" r="3.2" fill={TEAM_NODE_COLORS.trio} />
+              <circle cx="9.25" cy="8.5" r="3.2" fill={TEAM_NODE_COLORS.trio} />
+            </svg>
+            <span>Team (Trio)</span>
+          </div>
+        )}
+        {selectedFormats.some(f => f === '5v5' || f === 'handicap') && (
+          <div className="flex items-center gap-2 text-[10px] text-neutral-400">
+            <div
+              className="w-2 h-2 rounded-none border border-neutral-700"
+              style={{ backgroundColor: TEAM_NODE_COLORS.squad }}
+            ></div> Team (4+)
           </div>
         )}
         {(selectedFormats.includes('royal_rumble') || selectedFormats.includes('3way')) && (
