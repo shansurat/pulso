@@ -81,10 +81,14 @@ export function Legend({
         )}
         {selectedFormats.some(f => f === '5v5' || f === 'handicap') && (
           <div className="flex items-center gap-2 text-[10px] text-neutral-400">
-            <div
-              className="w-2 h-2 rounded-none border border-neutral-700"
-              style={{ backgroundColor: TEAM_NODE_COLORS.squad }}
-            ></div> Team (4+)
+            <svg viewBox="0 0 15 15" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+              <circle cx="7.5" cy="3.5" r="2.8" fill={TEAM_NODE_COLORS.squad} />
+              <circle cx="7.5" cy="11.5" r="2.8" fill={TEAM_NODE_COLORS.squad} />
+              <circle cx="3.7" cy="7.5" r="2.8" fill={TEAM_NODE_COLORS.squad} />
+              <circle cx="11.3" cy="7.5" r="2.8" fill={TEAM_NODE_COLORS.squad} />
+              <circle cx="7.5" cy="7.5" r="2.9" fill={TEAM_NODE_COLORS.squad} />
+            </svg>
+            <span>Team (Squad)</span>
           </div>
         )}
         {(selectedFormats.includes('royal_rumble') || selectedFormats.includes('3way')) && (

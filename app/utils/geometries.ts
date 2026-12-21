@@ -3,8 +3,12 @@ import * as THREE from 'three';
 export const DUO_LOBE_RADIUS = 1.0;
 export const DUO_HALF_SEPARATION = 0.68;
 
-export const TRIO_LOBE_RADIUS = 0.92;
-export const TRIO_RING_RADIUS = 0.73;
+export const TRIO_LOBE_RADIUS = 1.0;
+export const TRIO_RING_RADIUS = 0.79;
+
+export const PENTAMER_LOBE_RADIUS = 0.96;
+export const PENTAMER_EQ_RADIUS = 0.76;
+export const PENTAMER_AXIAL_Z = PENTAMER_EQ_RADIUS * Math.SQRT2;
 
 export const TEAM_NODE_COLORS = {
   duo: '#38bdf8',   // 2v2 (Sky Cyan)
@@ -23,6 +27,14 @@ export const TRIO_LOBE_CENTERS: readonly THREE.Vector3[] = [
   new THREE.Vector3(TRIO_RING_RADIUS, 0, 0),
   new THREE.Vector3(-TRIO_RING_RADIUS / 2, (TRIO_RING_RADIUS * SQRT3) / 2, 0),
   new THREE.Vector3(-TRIO_RING_RADIUS / 2, (-TRIO_RING_RADIUS * SQRT3) / 2, 0),
+];
+
+export const PENTAMER_LOBE_CENTERS: readonly THREE.Vector3[] = [
+  new THREE.Vector3(PENTAMER_EQ_RADIUS, 0, 0),
+  new THREE.Vector3(-PENTAMER_EQ_RADIUS / 2, (PENTAMER_EQ_RADIUS * SQRT3) / 2, 0),
+  new THREE.Vector3(-PENTAMER_EQ_RADIUS / 2, (-PENTAMER_EQ_RADIUS * SQRT3) / 2, 0),
+  new THREE.Vector3(0, 0, PENTAMER_AXIAL_Z),
+  new THREE.Vector3(0, 0, -PENTAMER_AXIAL_Z),
 ];
 
 /**
@@ -322,6 +334,251 @@ export function createTrioMoleculeGeometry(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  return geometry;
+}
+
+interface BisectorPlane {
+  mid: THREE.Vector3;
+  normal: THREE.Vector3; // unit normal pointing toward active lobe center
+  delta: number;         // |center - mid| = 0.5 * |c_i - c_j|
+  circRadius: number;    // exact radius of S_i ∩ plane
+}
+
+/**
+ * Builds a zero-interior-face 3D trigonal bipyramid 5-sphere CPK cluster (pentamer)
+ * for 5-member Team nodes (3 equatorial spheres in XY + top & bottom axial spheres on ±Z).
+ *
+ * Clips each equal-radius sphere against its 4 neighbor Voronoi perpendicular-bisector
+ * half-spaces, re-projects cut vertices onto the exact intersection circles and
+ * triple-junction vertices (`|p - c_i| = r`), and writes analytic spherical normals.
+ */
+export function createPentamerMoleculeGeometry(
+  lobeRadius = PENTAMER_LOBE_RADIUS,
+  eqRadius = PENTAMER_EQ_RADIUS,
+  widthSegments = 24,
+  heightSegments = 16
+): THREE.BufferGeometry {
+  const safeEq = Math.min(eqRadius, lobeRadius * 0.92);
+  const axialZ = safeEq * Math.SQRT2;
+
+  const centers = [
+    new THREE.Vector3(safeEq, 0, 0),
+    new THREE.Vector3(-safeEq / 2, (safeEq * SQRT3) / 2, 0),
+    new THREE.Vector3(-safeEq / 2, (-safeEq * SQRT3) / 2, 0),
+    new THREE.Vector3(0, 0, axialZ),
+    new THREE.Vector3(0, 0, -axialZ),
+  ];
+
+  const EPS = 1e-7;
+  const PLANE_ON_EPS = 1e-5;
+
+  const projectOntoTwoPlanesAndSphere = (
+    p: THREE.Vector3,
+    ci: THREE.Vector3,
+    pA: BisectorPlane,
+    pB: BisectorPlane
+  ): THREE.Vector3 => {
+    const g = pA.normal.dot(pB.normal);
+    const denom = 1 - g * g;
+    if (denom <= 1e-8) return p;
+
+    // Closest point q on line (pA ∩ pB) to sphere center ci:
+    // (q - ci) = alpha * nA + beta * nB, with (q - ci)·nA = -deltaA and (q - ci)·nB = -deltaB
+    const alpha = (-pA.delta + g * pB.delta) / denom;
+    const beta = (-pB.delta + g * pA.delta) / denom;
+    const q = new THREE.Vector3()
+      .copy(ci)
+      .addScaledVector(pA.normal, alpha)
+      .addScaledVector(pB.normal, beta);
+
+    const lineDir = new THREE.Vector3().crossVectors(pA.normal, pB.normal).normalize();
+    const distSq = q.distanceToSquared(ci);
+    const halfChord = Math.sqrt(Math.max(0, lobeRadius * lobeRadius - distSq));
+    const sign = new THREE.Vector3().subVectors(p, q).dot(lineDir) >= 0 ? 1 : -1;
+    return q.addScaledVector(lineDir, sign * halfChord);
+  };
+
+  const projectOntoSinglePlaneCircle = (
+    p: THREE.Vector3,
+    plane: BisectorPlane
+  ): THREE.Vector3 => {
+    const signedDist = new THREE.Vector3().subVectors(p, plane.mid).dot(plane.normal);
+    const onPlane = new THREE.Vector3().copy(p).addScaledVector(plane.normal, -signedDist);
+    const radial = new THREE.Vector3().subVectors(onPlane, plane.mid);
+    const rLen = radial.length();
+    if (rLen <= 1e-8) return onPlane;
+    return new THREE.Vector3().copy(plane.mid).addScaledVector(radial, plane.circRadius / rLen);
+  };
+
+  // Re-projects any boundary vertex onto exact sphere |p - ci| = r while respecting all active planes
+  const projectBoundaryVertex = (
+    p: THREE.Vector3,
+    ci: THREE.Vector3,
+    planes: BisectorPlane[]
+  ): THREE.Vector3 => {
+    const active: BisectorPlane[] = [];
+    for (const pl of planes) {
+      const d = (p.x - pl.mid.x) * pl.normal.x + (p.y - pl.mid.y) * pl.normal.y + (p.z - pl.mid.z) * pl.normal.z;
+      if (Math.abs(d) <= PLANE_ON_EPS) {
+        active.push(pl);
+      }
+    }
+
+    if (active.length === 0) return p;
+
+    if (active.length >= 2) {
+      return projectOntoTwoPlanesAndSphere(p, ci, active[0], active[1]);
+    }
+
+    const projected = projectOntoSinglePlaneCircle(p, active[0]);
+    // If outward radial projection on active[0] crossed any other neighbor plane, snap to their exact triple point
+    for (const pl of planes) {
+      if (pl === active[0]) continue;
+      const d =
+        (projected.x - pl.mid.x) * pl.normal.x +
+        (projected.y - pl.mid.y) * pl.normal.y +
+        (projected.z - pl.mid.z) * pl.normal.z;
+      if (d < -EPS) {
+        return projectOntoTwoPlanesAndSphere(projected, ci, active[0], pl);
+      }
+    }
+    return projected;
+  };
+
+  const outPositions: number[] = [];
+  const outNormals: number[] = [];
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const cross = new THREE.Vector3();
+
+  for (let i = 0; i < centers.length; i++) {
+    const ci = centers[i];
+
+    // Build active Voronoi bisector planes for lobe i (skipping non-intersecting pairs where delta >= r)
+    const planes: BisectorPlane[] = [];
+    for (let j = 0; j < centers.length; j++) {
+      if (j === i) continue;
+      const cj = centers[j];
+      const diff = new THREE.Vector3().subVectors(ci, cj);
+      const pairDist = diff.length();
+      const delta = 0.5 * pairDist;
+      if (delta >= lobeRadius - 1e-6) continue;
+      planes.push({
+        mid: new THREE.Vector3().addVectors(ci, cj).multiplyScalar(0.5),
+        normal: diff.divideScalar(pairDist),
+        delta,
+        circRadius: Math.sqrt(Math.max(0, lobeRadius * lobeRadius - delta * delta)),
+      });
+    }
+
+    const sphere = new THREE.SphereGeometry(lobeRadius, widthSegments, heightSegments);
+    // Align axial lobes' poles with Z and equatorial lobes' poles with Z for uniform crease angles
+    sphere.rotateX(Math.PI / 2);
+    sphere.translate(ci.x, ci.y, ci.z);
+
+    const srcPos = sphere.getAttribute('position');
+    const srcIdx = sphere.getIndex();
+    const triCount = srcIdx ? srcIdx.count / 3 : srcPos.count / 3;
+
+    const readVert = (vIdx: number): THREE.Vector3 =>
+      new THREE.Vector3(srcPos.getX(vIdx), srcPos.getY(vIdx), srcPos.getZ(vIdx));
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = srcIdx ? srcIdx.getX(t * 3) : t * 3;
+      const i1 = srcIdx ? srcIdx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = srcIdx ? srcIdx.getX(t * 3 + 2) : t * 3 + 2;
+
+      let poly: THREE.Vector3[] = [
+        readVert(i0),
+        readVert(i1),
+        readVert(i2),
+      ];
+
+      // Sequentially clip polygon against every active neighbor bisector half-space
+      for (const pl of planes) {
+        if (poly.length < 3) break;
+        const nextPoly: THREE.Vector3[] = [];
+        for (let k = 0; k < poly.length; k++) {
+          const curr = poly[k];
+          const next = poly[(k + 1) % poly.length];
+          const dCurr =
+            (curr.x - pl.mid.x) * pl.normal.x +
+            (curr.y - pl.mid.y) * pl.normal.y +
+            (curr.z - pl.mid.z) * pl.normal.z;
+          const dNext =
+            (next.x - pl.mid.x) * pl.normal.x +
+            (next.y - pl.mid.y) * pl.normal.y +
+            (next.z - pl.mid.z) * pl.normal.z;
+          const currIn = dCurr >= -EPS;
+          const nextIn = dNext >= -EPS;
+
+          if (currIn) {
+            nextPoly.push(curr);
+          }
+          if (currIn !== nextIn) {
+            const ratio = dCurr / (dCurr - dNext);
+            nextPoly.push(new THREE.Vector3().lerpVectors(curr, next, ratio));
+          }
+        }
+        poly = nextPoly;
+      }
+
+      if (poly.length < 3) continue;
+
+      // Project cut boundary vertices onto exact circle arcs / triple junctions and deduplicate
+      const projectedPoly: THREE.Vector3[] = [];
+      for (let k = 0; k < poly.length; k++) {
+        const p = projectBoundaryVertex(poly[k], ci, planes);
+        const prev = projectedPoly[projectedPoly.length - 1];
+        if (!prev || prev.distanceToSquared(p) > 1e-12) {
+          projectedPoly.push(p);
+        }
+      }
+      if (
+        projectedPoly.length > 1 &&
+        projectedPoly[0].distanceToSquared(projectedPoly[projectedPoly.length - 1]) <= 1e-12
+      ) {
+        projectedPoly.pop();
+      }
+
+      if (projectedPoly.length < 3) continue;
+
+      for (let k = 1; k < projectedPoly.length - 1; k++) {
+        const a = projectedPoly[0];
+        const b = projectedPoly[k];
+        const c = projectedPoly[k + 1];
+        e1.subVectors(b, a);
+        e2.subVectors(c, a);
+        cross.crossVectors(e1, e2);
+        if (cross.lengthSq() <= 1e-14) continue;
+
+        // Guard against microscopic chord-to-arc projection foldovers when an interior vertex
+        // sits strictly between a clipped chord and its outward-curved intersection circle arc
+        const rx = (a.x + b.x + c.x) / 3 - ci.x;
+        const ry = (a.y + b.y + c.y) / 3 - ci.y;
+        const rz = (a.z + b.z + c.z) / 3 - ci.z;
+        if (cross.x * rx + cross.y * ry + cross.z * rz <= 0) continue;
+
+        for (const v of [a, b, c]) {
+          outPositions.push(v.x, v.y, v.z);
+          const nx = v.x - ci.x;
+          const ny = v.y - ci.y;
+          const nz = v.z - ci.z;
+          const nLen = Math.hypot(nx, ny, nz) || 1;
+          outNormals.push(nx / nLen, ny / nLen, nz / nLen);
+        }
+      }
+    }
+
+    sphere.dispose();
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(outPositions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(outNormals, 3));
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 

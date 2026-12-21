@@ -7,9 +7,12 @@ import { getLeagueColor, hexToRgba } from '../utils/leagues';
 import {
   DUO_HALF_SEPARATION,
   DUO_LOBE_RADIUS,
+  PENTAMER_LOBE_CENTERS,
+  PENTAMER_LOBE_RADIUS,
   TRIO_LOBE_CENTERS,
   TRIO_LOBE_RADIUS,
   createDuoMoleculeGeometry,
+  createPentamerMoleculeGeometry,
   createTrioMoleculeGeometry,
   getTeamNodeColor,
 } from '../utils/geometries';
@@ -31,6 +34,7 @@ const SHARED_OCTAHEDRON_GEOMETRY = new THREE.OctahedronGeometry(1);
 const SHARED_DODECAHEDRON_GEOMETRY = new THREE.DodecahedronGeometry(1);
 const SHARED_DUO_MOLECULE_GEOMETRY = createDuoMoleculeGeometry();
 const SHARED_TRIO_MOLECULE_GEOMETRY = createTrioMoleculeGeometry();
+const SHARED_PENTAMER_MOLECULE_GEOMETRY = createPentamerMoleculeGeometry();
 
 const BATTLE_MATERIAL = new THREE.MeshLambertMaterial({
   color: '#eab308',
@@ -73,8 +77,16 @@ const TEAM_SCALE_MAX = 7.5;
 const TEAM_BATTLES_REF = 8;
 const TEAM_VIEWS_REF = 100_000_000;
 
+const TRIO_SCALE_MULT = 1.35;
+const TRIO_SCALE_MIN = 4.6;
+const TRIO_SCALE_MAX = 8.2;
+
+const SQUAD_SCALE_MULT = 1.65;
+const SQUAD_SCALE_MIN = 5.8;
+const SQUAD_SCALE_MAX = 9.0;
+
 function computeNodeTargetScale(
-  node: Pick<GraphNode, 'group' | 'total_views' | 'battleCount'>,
+  node: Pick<GraphNode, 'group' | 'total_views' | 'battleCount' | 'memberIds'>,
   sizeBasis: 'battles' | 'views'
 ): number {
   if (node.group === 'Battle') {
@@ -82,18 +94,23 @@ function computeNodeTargetScale(
   }
 
   if (node.group === 'Team') {
+    let baseScale: number;
     if (sizeBasis === 'views') {
       const views = Math.max(0, node.total_views ?? 0);
-      return Math.max(
-        TEAM_SCALE_MIN,
-        Math.min(TEAM_SCALE_MAX, TEAM_SCALE_BASE + Math.pow(views / TEAM_VIEWS_REF, 0.4) * TEAM_SCALE_SPAN)
-      );
+      baseScale = TEAM_SCALE_BASE + Math.pow(views / TEAM_VIEWS_REF, 0.4) * TEAM_SCALE_SPAN;
+    } else {
+      const battles = Math.max(0, node.battleCount ?? 0);
+      baseScale = TEAM_SCALE_BASE + Math.pow(battles / TEAM_BATTLES_REF, 0.65) * TEAM_SCALE_SPAN;
     }
-    const battles = Math.max(0, node.battleCount ?? 0);
-    return Math.max(
-      TEAM_SCALE_MIN,
-      Math.min(TEAM_SCALE_MAX, TEAM_SCALE_BASE + Math.pow(battles / TEAM_BATTLES_REF, 0.65) * TEAM_SCALE_SPAN)
-    );
+
+    const memberCount = node.memberIds?.length ?? 2;
+    if (memberCount >= 4) {
+      return Math.max(SQUAD_SCALE_MIN, Math.min(SQUAD_SCALE_MAX, baseScale * SQUAD_SCALE_MULT));
+    }
+    if (memberCount === 3) {
+      return Math.max(TRIO_SCALE_MIN, Math.min(TRIO_SCALE_MAX, baseScale * TRIO_SCALE_MULT));
+    }
+    return Math.max(TEAM_SCALE_MIN, Math.min(TEAM_SCALE_MAX, baseScale));
   }
 
   if (sizeBasis === 'views') {
@@ -112,20 +129,22 @@ function getNodeDirectionalExtent(
   scaleOverride?: number
 ): number {
   const scale = scaleOverride ?? (mesh.scale.x || 1);
-  const shape = mesh.userData.nodeShape as 'duo' | 'trio' | undefined;
+  const shape = mesh.userData.nodeShape as 'duo' | 'trio' | 'pentamer' | undefined;
   if (shape === 'duo') {
     DUO_WORLD_AXIS.set(1, 0, 0).applyQuaternion(mesh.quaternion);
     return (DUO_HALF_SEPARATION * Math.abs(DUO_WORLD_AXIS.dot(worldDir)) + DUO_LOBE_RADIUS) * scale;
   }
-  if (shape === 'trio') {
+  if (shape === 'trio' || shape === 'pentamer') {
+    const centers = shape === 'trio' ? TRIO_LOBE_CENTERS : PENTAMER_LOBE_CENTERS;
+    const lobeRadius = shape === 'trio' ? TRIO_LOBE_RADIUS : PENTAMER_LOBE_RADIUS;
     INV_QUAT.copy(mesh.quaternion).invert();
     LOCAL_DIR.copy(worldDir).applyQuaternion(INV_QUAT);
     let maxProj = -Infinity;
-    for (let i = 0; i < TRIO_LOBE_CENTERS.length; i++) {
-      const proj = TRIO_LOBE_CENTERS[i].dot(LOCAL_DIR);
+    for (let i = 0; i < centers.length; i++) {
+      const proj = centers[i].dot(LOCAL_DIR);
       if (proj > maxProj) maxProj = proj;
     }
-    return (maxProj + TRIO_LOBE_RADIUS) * scale;
+    return (maxProj + lobeRadius) * scale;
   }
   return scale;
 }
@@ -628,12 +647,12 @@ function ThreeForceGraphComponent({
             mesh.userData.lastAxisZ = DUO_DIR.z;
             needsNextFrame = true;
           }
-        } else if (mesh.userData.nodeShape === 'trio') {
-          // Orient 3-member Team trimer onto the live 3D plane defined by its three member emcees
+        } else if (mesh.userData.nodeShape === 'trio' || mesh.userData.nodeShape === 'pentamer') {
+          // Orient 3-member trimer & 5-member pentamer onto the live 3D plane defined by their first three member emcees
           const memberIds: string[] | undefined = node.memberIds;
-          const nodeA = memberIds && memberIds.length === 3 ? nodeMap.get(memberIds[0]) : undefined;
-          const nodeB = memberIds && memberIds.length === 3 ? nodeMap.get(memberIds[1]) : undefined;
-          const nodeC = memberIds && memberIds.length === 3 ? nodeMap.get(memberIds[2]) : undefined;
+          const nodeA = memberIds && memberIds.length >= 3 ? nodeMap.get(memberIds[0]) : undefined;
+          const nodeB = memberIds && memberIds.length >= 3 ? nodeMap.get(memberIds[1]) : undefined;
+          const nodeC = memberIds && memberIds.length >= 3 ? nodeMap.get(memberIds[2]) : undefined;
 
           let aligned = false;
           if (
@@ -977,10 +996,17 @@ function ThreeForceGraphComponent({
     group.userData = { node, isAnchor };
 
     // Select material & geometry based on group (2-member Teams use O2 duo, 3-member Teams use
-    // equilateral 3-sphere trimer; every Team gets its own MeshLambertMaterial so selection dimming never leaks)
+    // equilateral 3-sphere trimer, 5-member Teams use 5-sphere trigonal bipyramid pentamer;
+    // every Team gets its own MeshLambertMaterial so selection dimming never leaks)
     const memberCount = node.group === 'Team' ? (node.memberIds?.length ?? 0) : 0;
-    const nodeShape: 'duo' | 'trio' | undefined =
-      memberCount === 2 ? 'duo' : memberCount === 3 ? 'trio' : undefined;
+    const nodeShape: 'duo' | 'trio' | 'pentamer' | undefined =
+      memberCount === 2
+        ? 'duo'
+        : memberCount === 3
+          ? 'trio'
+          : memberCount >= 5
+            ? 'pentamer'
+            : undefined;
     let geometry: THREE.BufferGeometry = SHARED_SPHERE_GEOMETRY;
     let color = '#a3a3a3';
     let material: THREE.Material;
@@ -995,7 +1021,9 @@ function ThreeForceGraphComponent({
           ? SHARED_DUO_MOLECULE_GEOMETRY
           : nodeShape === 'trio'
             ? SHARED_TRIO_MOLECULE_GEOMETRY
-            : SHARED_DODECAHEDRON_GEOMETRY;
+            : nodeShape === 'pentamer'
+              ? SHARED_PENTAMER_MOLECULE_GEOMETRY
+              : SHARED_DODECAHEDRON_GEOMETRY;
       color = getTeamNodeColor(memberCount);
       material = new THREE.MeshLambertMaterial({
         color,
@@ -1021,7 +1049,7 @@ function ThreeForceGraphComponent({
     };
     if (nodeShape === 'duo') {
       mesh.quaternion.setFromUnitVectors(UNIT_X, DUO_FALLBACK_AXIS);
-    } else if (nodeShape === 'trio') {
+    } else if (nodeShape === 'trio' || nodeShape === 'pentamer') {
       mesh.quaternion.copy(TRIO_FALLBACK_QUAT);
     }
     mesh.castShadow = true;
