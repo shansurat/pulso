@@ -23,13 +23,13 @@ export function Legend({
       ? availableLeagues
       : availableLeagues.filter((l) => selectedLeagues.includes(l.name));
   return (
-    <div className="absolute bottom-6 left-6 z-[55] pointer-events-none hidden md:flex flex-col gap-3 bg-transparent p-1 opacity-60">
+    <div className="absolute bottom-6 left-6 z-55 pointer-events-none hidden md:flex flex-col gap-3 bg-transparent p-1 opacity-60">
       <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold pb-1">Legend</span>
 
       {colorMode === 'winRate' && (
         <div className="flex flex-col gap-1.5">
           <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold">Win Rate</span>
-          <div className="w-full h-1 bg-gradient-to-r from-[#f87171] via-[#facc15] to-[#4ade80] rounded-none"></div>
+          <div className="w-full h-1 bg-linear-to-r from-[#f87171] via-[#facc15] to-[#4ade80] rounded-none"></div>
           <div className="flex justify-between text-[9px] text-neutral-600">
             <span>Low</span><span>Avg</span><span>High</span>
           </div>
@@ -39,7 +39,7 @@ export function Legend({
       {colorMode === 'views' && (
         <div className="flex flex-col gap-1.5">
           <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold">Total Views</span>
-          <div className="w-full h-1 bg-gradient-to-r from-[#38bdf8] via-[#eab308] to-[#f43f5e] rounded-none"></div>
+          <div className="w-full h-1 bg-linear-to-r from-[#38bdf8] via-[#eab308] to-[#f43f5e] rounded-none"></div>
           <div className="flex justify-between text-[9px] text-neutral-600">
             <span>Low</span><span>High</span>
           </div>
@@ -49,7 +49,7 @@ export function Legend({
       {colorMode === 'battles' && (
         <div className="flex flex-col gap-1.5">
           <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold">Total Battles</span>
-          <div className="w-full h-1 bg-gradient-to-r from-[#38bdf8] via-[#eab308] to-[#f43f5e] rounded-none"></div>
+          <div className="w-full h-1 bg-linear-to-r from-[#38bdf8] via-[#eab308] to-[#f43f5e] rounded-none"></div>
           <div className="flex justify-between text-[9px] text-neutral-600">
             <span>1</span><span>40+</span>
           </div>
@@ -174,7 +174,7 @@ export function Legend({
                   className="w-3 h-0.5 shrink-0"
                   style={{ backgroundColor: getLeagueColor(league.name) }}
                 ></div>
-                <span className="truncate max-w-[170px]">{league.name}</span>
+                <span className="truncate max-w-42.5">{league.name}</span>
               </div>
             ))}
           </>

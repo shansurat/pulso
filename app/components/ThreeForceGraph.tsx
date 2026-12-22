@@ -1557,7 +1557,7 @@ function ThreeForceGraphComponent({
         ref={tooltipRef}
         role="tooltip"
         aria-hidden={!hoveredNode}
-        className="absolute top-0 left-0 z-[58] pointer-events-none select-none opacity-0 will-change-transform"
+        className="absolute top-0 left-0 z-58 pointer-events-none select-none opacity-0 will-change-transform"
         style={{
           transform: 'translate3d(-9999px, -9999px, 0)',
           filter: 'drop-shadow(0 6px 14px rgba(0, 0, 0, 0.85)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7))',
@@ -1570,7 +1570,7 @@ function ThreeForceGraphComponent({
           <div
             ref={tooltipArrowRef}
             aria-hidden="true"
-            className="absolute w-[10px] h-[10px] bg-neutral-800 border-solid border-neutral-700"
+            className="absolute w-2.5 h-2.5 bg-neutral-800 border-solid border-neutral-700"
             style={{
               left: '50%',
               top: '-5.5px',
