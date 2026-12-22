@@ -8,6 +8,7 @@ const CONFIG_EVENT = 'pulso:graph_config_change';
 
 export interface GraphConfig {
   linkThickness: number;
+  adaptiveLinkThickness: boolean;
   linkOpacity: number;
   cameraSensitivity: number;
   cursorParallax: boolean;
@@ -16,6 +17,7 @@ export interface GraphConfig {
 
 export const DEFAULT_GRAPH_CONFIG: GraphConfig = {
   linkThickness: 1.0,
+  adaptiveLinkThickness: true,
   linkOpacity: 1.0,
   cameraSensitivity: 1.0,
   cursorParallax: true,
@@ -31,6 +33,11 @@ function sanitizeConfig(raw: Partial<GraphConfig> | null | undefined): GraphConf
     typeof raw?.linkThickness === 'number' && !Number.isNaN(raw.linkThickness)
       ? Math.round(clamp(raw.linkThickness, 0.2, 3.0) * 10) / 10
       : DEFAULT_GRAPH_CONFIG.linkThickness;
+
+  const adaptiveLinkThickness =
+    typeof raw?.adaptiveLinkThickness === 'boolean'
+      ? raw.adaptiveLinkThickness
+      : DEFAULT_GRAPH_CONFIG.adaptiveLinkThickness;
 
   const linkOpacity =
     typeof raw?.linkOpacity === 'number' && !Number.isNaN(raw.linkOpacity)
@@ -54,6 +61,7 @@ function sanitizeConfig(raw: Partial<GraphConfig> | null | undefined): GraphConf
 
   return {
     linkThickness,
+    adaptiveLinkThickness,
     linkOpacity,
     cameraSensitivity,
     cursorParallax,
@@ -152,6 +160,7 @@ export function useGraphConfig() {
 
   const isModified =
     config.linkThickness !== DEFAULT_GRAPH_CONFIG.linkThickness ||
+    config.adaptiveLinkThickness !== DEFAULT_GRAPH_CONFIG.adaptiveLinkThickness ||
     config.linkOpacity !== DEFAULT_GRAPH_CONFIG.linkOpacity ||
     config.cameraSensitivity !== DEFAULT_GRAPH_CONFIG.cameraSensitivity ||
     config.cursorParallax !== DEFAULT_GRAPH_CONFIG.cursorParallax ||

@@ -434,6 +434,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         colorMode={colorMode}
         linkColorMode={linkColorMode}
         linkThickness={config.linkThickness}
+        adaptiveLinkThickness={config.adaptiveLinkThickness}
         linkOpacity={config.linkOpacity}
         cameraSensitivity={config.cameraSensitivity}
         cursorParallax={config.cursorParallax}

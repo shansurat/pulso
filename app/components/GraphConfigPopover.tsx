@@ -117,6 +117,28 @@ export function GraphConfigPopover({
                 );
               })}
             </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold select-none">
+                Adaptive Thickness
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={config.adaptiveLinkThickness}
+                aria-label="Toggle Adaptive Link Thickness"
+                onClick={() => onUpdate({ adaptiveLinkThickness: !config.adaptiveLinkThickness })}
+                className={`w-8 h-4 rounded-full p-0.5 transition-colors duration-200 focus:outline-none cursor-pointer ${
+                  config.adaptiveLinkThickness ? 'bg-neutral-400' : 'bg-neutral-800'
+                }`}
+              >
+                <div
+                  className={`w-3 h-3 rounded-full bg-black transition-transform duration-200 ${
+                    config.adaptiveLinkThickness ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-col gap-2 border-t border-neutral-900 pt-2.5">

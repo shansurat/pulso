@@ -67,6 +67,11 @@ const PARALLAX_BASE_MAX_ANGLE = 0.14; // ~±8.0° across viewport (pronounced 3D
 const IDLE_ORBIT_DELAY_MS = 1200;
 const IDLE_ORBIT_RAD_PER_SEC = 0.12; // ~6.9°/s gentle continuous orbit
 
+const ADAPTIVE_DEGREE_PIVOT = 10;
+const ADAPTIVE_DEGREE_EXPONENT = 0.42;
+const ADAPTIVE_THICKNESS_MIN = 0.42;
+const ADAPTIVE_THICKNESS_MAX = 1.75;
+
 const TOOLTIP_WORLD_CENTER = new THREE.Vector3();
 const TOOLTIP_CAM_UP = new THREE.Vector3();
 const TOOLTIP_EDGE_POS = new THREE.Vector3();
@@ -232,6 +237,7 @@ interface ThreeForceGraphProps {
   colorMode: 'group' | 'winRate' | 'views' | 'battles';
   linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
   linkThickness: number;
+  adaptiveLinkThickness: boolean;
   linkOpacity: number;
   cameraSensitivity: number;
   cursorParallax: boolean;
@@ -266,6 +272,7 @@ function ThreeForceGraphComponent({
   colorMode,
   linkColorMode,
   linkThickness,
+  adaptiveLinkThickness,
   linkOpacity,
   cameraSensitivity,
   cursorParallax,
@@ -299,11 +306,40 @@ function ThreeForceGraphComponent({
     return node;
   }, [hoveredNodeId, displayData.nodes]);
 
+  // Pre-compute inverse-degree thickness multipliers per visible link (O(E) once per filter change):
+  // sparse outer nodes get thicker connectors (up to 1.75x) while dense veteran hubs thin out (down to 0.42x).
+  const linkDegreeScaleMap = useMemo(() => {
+    const degreeById = new Map<string, number>();
+    for (let i = 0; i < displayData.links.length; i++) {
+      const l = displayData.links[i];
+      const sId = typeof l.source === 'object' ? l.source.id : l.source;
+      const tId = typeof l.target === 'object' ? l.target.id : l.target;
+      if (sId) degreeById.set(sId, (degreeById.get(sId) ?? 0) + 1);
+      if (tId) degreeById.set(tId, (degreeById.get(tId) ?? 0) + 1);
+    }
+
+    const scaleByLink = new Map<GraphLink, number>();
+    for (let i = 0; i < displayData.links.length; i++) {
+      const l = displayData.links[i];
+      const sId = typeof l.source === 'object' ? l.source.id : l.source;
+      const tId = typeof l.target === 'object' ? l.target.id : l.target;
+      const degS = Math.max(1, degreeById.get(sId) ?? 1);
+      const degT = Math.max(1, degreeById.get(tId) ?? 1);
+      const effDeg = Math.sqrt(degS * degT);
+      const factor = Math.max(
+        ADAPTIVE_THICKNESS_MIN,
+        Math.min(ADAPTIVE_THICKNESS_MAX, Math.pow(ADAPTIVE_DEGREE_PIVOT / effDeg, ADAPTIVE_DEGREE_EXPONENT))
+      );
+      scaleByLink.set(l, factor);
+    }
+    return scaleByLink;
+  }, [displayData.links]);
+
   // --- LIVE STATE REF ---
-  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks });
+  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, adaptiveLinkThickness, linkDegreeScaleMap, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks });
   useEffect(() => {
-    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks };
-  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks]);
+    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, adaptiveLinkThickness, linkDegreeScaleMap, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks };
+  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, adaptiveLinkThickness, linkDegreeScaleMap, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks]);
 
   const onSceneReadyRef = useRef(onSceneReady);
   useEffect(() => {
@@ -512,14 +548,30 @@ function ThreeForceGraphComponent({
         ) as THREE.Mesh;
 
         if (meshObj.type === 'Mesh') {
+          const rawDegreeScale = state.adaptiveLinkThickness
+            ? (state.linkDegreeScaleMap.get(rawLink) ?? 1.0)
+            : 1.0;
           const isHoveredLink = state.hoveredLink === link;
-          const targetWidthScale = isHiddenBackground
-            ? 0.001
-            : hasSelection && !isHighlighted
-              ? state.linkThickness * 0.55
-              : isHoveredLink
-                ? state.linkThickness * 1.25
-                : state.linkThickness;
+          let targetWidthScale: number;
+          if (isHiddenBackground) {
+            targetWidthScale = 0.001;
+          } else if (hasSelection && !isHighlighted) {
+            targetWidthScale = state.linkThickness * 0.55 * Math.min(1.0, rawDegreeScale);
+          } else if (hasSelection && isHighlighted) {
+            const focusedScale = state.adaptiveLinkThickness
+              ? 0.5 * rawDegreeScale + 0.5 * 1.15
+              : 1.0;
+            targetWidthScale = isHoveredLink
+              ? Math.max(state.linkThickness * 1.25, state.linkThickness * focusedScale * 1.25)
+              : state.linkThickness * focusedScale;
+          } else if (isHoveredLink) {
+            targetWidthScale = Math.max(
+              state.linkThickness * 1.2,
+              state.linkThickness * rawDegreeScale * 1.3
+            );
+          } else {
+            targetWidthScale = state.linkThickness * rawDegreeScale;
+          }
 
           if (
             Math.abs(meshObj.scale.x - targetWidthScale) > 0.005 ||
@@ -1175,7 +1227,7 @@ function ThreeForceGraphComponent({
     triggerUpdate();
     const timer = window.setTimeout(triggerUpdate, 30);
     return () => window.clearTimeout(timer);
-  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, highlightNodes, highlightLinks, dimensions, isCameraLocked, showBackgroundLinks, triggerUpdate]);
+  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, adaptiveLinkThickness, linkDegreeScaleMap, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, highlightNodes, highlightLinks, dimensions, isCameraLocked, showBackgroundLinks, triggerUpdate]);
 
   // Reset local list of node groups and trigger frame request on new dataset
   useEffect(() => {
