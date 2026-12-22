@@ -17,6 +17,12 @@ const THICKNESS_PRESETS = [
   { label: 'Bold', value: 2.0 },
 ];
 
+const SENSITIVITY_PRESETS = [
+  { label: 'Slow', value: 0.6 },
+  { label: 'Default', value: 1.0 },
+  { label: 'Fast', value: 1.6 },
+];
+
 export function GraphConfigPopover({
   config,
   isModified,
@@ -136,6 +142,95 @@ export function GraphConfigPopover({
               onChange={(e) => onUpdate({ linkOpacity: parseFloat(e.target.value) })}
               className="w-full h-1 bg-neutral-800 appearance-none cursor-pointer accent-neutral-200"
             />
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-neutral-900 pt-2.5">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="camera-sensitivity-slider"
+                className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold"
+              >
+                Movement Sensitivity
+              </label>
+              <span className="text-[11px] font-mono text-neutral-200">
+                {config.cameraSensitivity.toFixed(1)}&times;
+              </span>
+            </div>
+
+            <input
+              id="camera-sensitivity-slider"
+              type="range"
+              min={0.3}
+              max={2.5}
+              step={0.1}
+              value={config.cameraSensitivity}
+              onChange={(e) => onUpdate({ cameraSensitivity: parseFloat(e.target.value) })}
+              className="w-full h-1 bg-neutral-800 appearance-none cursor-pointer accent-neutral-200"
+            />
+
+            <div className="flex gap-1 bg-neutral-950 p-1 border border-neutral-800">
+              {SENSITIVITY_PRESETS.map((preset) => {
+                const isActive = Math.abs(config.cameraSensitivity - preset.value) < 0.05;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => onUpdate({ cameraSensitivity: preset.value })}
+                    className={`flex-1 text-[10px] uppercase font-semibold py-1 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-neutral-800 text-white'
+                        : 'text-neutral-500 hover:text-neutral-300'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-neutral-900 pt-2.5">
+            <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold select-none">
+              Cursor Parallax
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.cursorParallax}
+              aria-label="Toggle Cursor Parallax"
+              onClick={() => onUpdate({ cursorParallax: !config.cursorParallax })}
+              className={`w-8 h-4 rounded-full p-0.5 transition-colors duration-200 focus:outline-none cursor-pointer ${
+                config.cursorParallax ? 'bg-neutral-400' : 'bg-neutral-800'
+              }`}
+            >
+              <div
+                className={`w-3 h-3 rounded-full bg-black transition-transform duration-200 ${
+                  config.cursorParallax ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-neutral-900 pt-2">
+            <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold select-none">
+              Idle Orbit
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.ambientDrift}
+              aria-label="Toggle Idle Orbit"
+              onClick={() => onUpdate({ ambientDrift: !config.ambientDrift })}
+              className={`w-8 h-4 rounded-full p-0.5 transition-colors duration-200 focus:outline-none cursor-pointer ${
+                config.ambientDrift ? 'bg-neutral-400' : 'bg-neutral-800'
+              }`}
+            >
+              <div
+                className={`w-3 h-3 rounded-full bg-black transition-transform duration-200 ${
+                  config.ambientDrift ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
           </div>
         </div>
       )}

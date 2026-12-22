@@ -1,9 +1,10 @@
 'use client'
 
-import { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, useCallback } from 'react';
 import { Funnel, Search, TriangleExclamationPoint, X } from 'lucide-react';
 import { useGraphData, GraphData, GraphNode } from './hooks/useGraphData';
 import { useGraphConfig } from './hooks/useGraphConfig';
+import { ConstellationLoader } from './components/ConstellationLoader';
 import { SidebarControls } from './components/SidebarControls';
 import { DetailOverlay } from './components/DetailOverlay';
 import { Legend } from './components/Legend';
@@ -44,6 +45,11 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [hoveredLink, setHoveredLink] = useState<any | null>(null);
   const [showNeighborLabels, setShowNeighborLabels] = useState<boolean>(true);
   const [showBackgroundLinks, setShowBackgroundLinks] = useState<boolean>(true);
+  const [isSceneReady, setIsSceneReady] = useState<boolean>(false);
+  const transitionUntilRef = useRef<number>(0);
+  const markCameraTransition = useCallback((durationMs: number) => {
+    transitionUntilRef.current = performance.now() + durationMs;
+  }, []);
   const { config, updateConfig, resetConfig, isModified } = useGraphConfig();
 
   // Synchronize state and filter modifications with graph node selections
@@ -63,11 +69,12 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     }
     const timer = setTimeout(() => {
       if (fgRef.current) {
+        markCameraTransition(680);
         fgRef.current.zoomToFit(600, 120);
       }
     }, 150);
     return () => clearTimeout(timer);
-  }, [selectedLeagues]);
+  }, [selectedLeagues, markCameraTransition]);
 
   // Click outside to close filter dropdowns
   useEffect(() => {
@@ -121,17 +128,19 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     }
   }, []);
 
-  // Zoom to fit when graph data first loads
-  useEffect(() => {
-    if (displayData.nodes.length > 0 && !hasInitiallyZoomed.current) {
-      setTimeout(() => {
-        if (fgRef.current) {
-          fgRef.current.zoomToFit(800, 150);
-          hasInitiallyZoomed.current = true;
-        }
-      }, 1200); // Wait 1200ms to allow layout expansion before fitting
+  // Smoothly reveal veil and glide camera into fitted graph as soon as first WebGL frame paints
+  const handleSceneReady = useCallback(() => {
+    setIsSceneReady(true);
+    if (!hasInitiallyZoomed.current && fgRef.current) {
+      hasInitiallyZoomed.current = true;
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const duration = reducedMotion ? 0 : 1100;
+      markCameraTransition(duration + 80);
+      fgRef.current.zoomToFit(duration, 140);
     }
-  }, [displayData]);
+  }, [markCameraTransition]);
 
   // Focus and zoom in on selected node and its neighbors
   const handleSearchSelect = (node: any) => {
@@ -246,6 +255,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         const camY = centerY + dy * distance;
         const camZ = centerZ + dz * distance;
 
+        markCameraTransition(1580);
         fgRef.current.cameraPosition(
           { x: camX, y: camY, z: camZ }, 
           { x: centerX, y: centerY, z: centerZ }, 
@@ -406,6 +416,9 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         onReset={resetConfig}
       />
 
+      {/* Cross-fading WebGL Readiness Veil */}
+      <ConstellationLoader visible={!isSceneReady} />
+
       {/* WebGL Scene Graph */}
       <ThreeForceGraph
         fgRef={fgRef}
@@ -422,6 +435,11 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         linkColorMode={linkColorMode}
         linkThickness={config.linkThickness}
         linkOpacity={config.linkOpacity}
+        cameraSensitivity={config.cameraSensitivity}
+        cursorParallax={config.cursorParallax}
+        ambientDrift={config.ambientDrift}
+        transitionUntilRef={transitionUntilRef}
+        onSceneReady={handleSceneReady}
         nodeStats={nodeStats}
         highlightNodes={highlightNodes}
         highlightLinks={highlightLinks}

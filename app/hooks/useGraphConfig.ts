@@ -2,17 +2,24 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-const STORAGE_KEY = 'pulso:graph_config_v1';
+const STORAGE_KEY = 'pulso:graph_config_v2';
+const LEGACY_STORAGE_KEY = 'pulso:graph_config_v1';
 const CONFIG_EVENT = 'pulso:graph_config_change';
 
 export interface GraphConfig {
   linkThickness: number;
   linkOpacity: number;
+  cameraSensitivity: number;
+  cursorParallax: boolean;
+  ambientDrift: boolean;
 }
 
 export const DEFAULT_GRAPH_CONFIG: GraphConfig = {
   linkThickness: 1.0,
   linkOpacity: 1.0,
+  cameraSensitivity: 1.0,
+  cursorParallax: true,
+  ambientDrift: true,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -30,7 +37,28 @@ function sanitizeConfig(raw: Partial<GraphConfig> | null | undefined): GraphConf
       ? Math.round(clamp(raw.linkOpacity, 0.2, 1.0) * 20) / 20
       : DEFAULT_GRAPH_CONFIG.linkOpacity;
 
-  return { linkThickness, linkOpacity };
+  const cameraSensitivity =
+    typeof raw?.cameraSensitivity === 'number' && !Number.isNaN(raw.cameraSensitivity)
+      ? Math.round(clamp(raw.cameraSensitivity, 0.3, 2.5) * 10) / 10
+      : DEFAULT_GRAPH_CONFIG.cameraSensitivity;
+
+  const cursorParallax =
+    typeof raw?.cursorParallax === 'boolean'
+      ? raw.cursorParallax
+      : DEFAULT_GRAPH_CONFIG.cursorParallax;
+
+  const ambientDrift =
+    typeof raw?.ambientDrift === 'boolean'
+      ? raw.ambientDrift
+      : DEFAULT_GRAPH_CONFIG.ambientDrift;
+
+  return {
+    linkThickness,
+    linkOpacity,
+    cameraSensitivity,
+    cursorParallax,
+    ambientDrift,
+  };
 }
 
 let lastRawSnapshot: string | null = null;
@@ -41,9 +69,19 @@ let storageUnavailable = false;
 function getClientSnapshot(): GraphConfig {
   if (typeof window === 'undefined') return DEFAULT_GRAPH_CONFIG;
   try {
-    const raw = storageUnavailable
+    let raw = storageUnavailable
       ? memoryFallbackRaw
-      : (window.localStorage.getItem(STORAGE_KEY) ?? (storageUnavailable ? memoryFallbackRaw : null));
+      : window.localStorage.getItem(STORAGE_KEY);
+    if (!raw && !storageUnavailable) {
+      const legacyRaw = window.localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw) as Partial<GraphConfig>;
+        // Carry over user's saved link/sensitivity settings while adopting v2's default ambientDrift: true
+        const migrated = sanitizeConfig({ ...legacyParsed, ambientDrift: true });
+        raw = JSON.stringify(migrated);
+        window.localStorage.setItem(STORAGE_KEY, raw);
+      }
+    }
     if (raw === lastRawSnapshot) {
       return lastParsedSnapshot;
     }
@@ -114,7 +152,10 @@ export function useGraphConfig() {
 
   const isModified =
     config.linkThickness !== DEFAULT_GRAPH_CONFIG.linkThickness ||
-    config.linkOpacity !== DEFAULT_GRAPH_CONFIG.linkOpacity;
+    config.linkOpacity !== DEFAULT_GRAPH_CONFIG.linkOpacity ||
+    config.cameraSensitivity !== DEFAULT_GRAPH_CONFIG.cameraSensitivity ||
+    config.cursorParallax !== DEFAULT_GRAPH_CONFIG.cursorParallax ||
+    config.ambientDrift !== DEFAULT_GRAPH_CONFIG.ambientDrift;
 
   return { config, updateConfig, resetConfig, isModified };
 }

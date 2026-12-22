@@ -20,12 +20,7 @@ import { GraphNode, GraphLink } from '../hooks/useGraphData';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
   ssr: false,
-  loading: () => (
-    <div className="absolute inset-0 flex flex-col items-center justify-center bg-black text-neutral-400 font-mono text-xs select-none">
-      <div className="w-8 h-8 border border-t-transparent border-neutral-700 animate-spin mb-3"></div>
-      <div className="tracking-widest uppercase opacity-60">Initializing 3D Engine...</div>
-    </div>
-  )
+  loading: () => <div className="absolute inset-0 bg-black" />,
 });
 
 // Cache & reuse geometries globally to save CPU cycles and GC pauses
@@ -61,6 +56,16 @@ const INV_QUAT = new THREE.Quaternion();
 const LOCAL_DIR = new THREE.Vector3();
 const NEG_CAM_UP = new THREE.Vector3();
 const SPRITE_CAM_UP = new THREE.Vector3();
+const PARALLAX_OFFSET = new THREE.Vector3();
+const PARALLAX_UP = new THREE.Vector3();
+const PARALLAX_RIGHT = new THREE.Vector3();
+const PARALLAX_YAW_QUAT = new THREE.Quaternion();
+const PARALLAX_PITCH_QUAT = new THREE.Quaternion();
+const ORBIT_AXIS = new THREE.Vector3();
+const ORBIT_QUAT = new THREE.Quaternion();
+const PARALLAX_BASE_MAX_ANGLE = 0.14; // ~±8.0° across viewport (pronounced 3D depth parallax)
+const IDLE_ORBIT_DELAY_MS = 1200;
+const IDLE_ORBIT_RAD_PER_SEC = 0.12; // ~6.9°/s gentle continuous orbit
 
 const TOOLTIP_WORLD_CENTER = new THREE.Vector3();
 const TOOLTIP_CAM_UP = new THREE.Vector3();
@@ -228,6 +233,11 @@ interface ThreeForceGraphProps {
   linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
   linkThickness: number;
   linkOpacity: number;
+  cameraSensitivity: number;
+  cursorParallax: boolean;
+  ambientDrift: boolean;
+  transitionUntilRef: React.RefObject<number>;
+  onSceneReady?: () => void;
   nodeStats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }>;
   highlightNodes: Set<string>;
   highlightLinks: Set<any>;
@@ -257,6 +267,11 @@ function ThreeForceGraphComponent({
   linkColorMode,
   linkThickness,
   linkOpacity,
+  cameraSensitivity,
+  cursorParallax,
+  ambientDrift,
+  transitionUntilRef,
+  onSceneReady,
   nodeStats,
   highlightNodes,
   highlightLinks,
@@ -285,10 +300,26 @@ function ThreeForceGraphComponent({
   }, [hoveredNodeId, displayData.nodes]);
 
   // --- LIVE STATE REF ---
-  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks });
+  const graphState = useRef({ selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks });
   useEffect(() => {
-    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks };
-  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks]);
+    graphState.current = { selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks };
+  }, [selectedNodeId, selectedLink, highlightNodes, highlightLinks, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, nodeStats, hoveredNodeId, hoveredLink, displayData, dimensions, isCameraLocked, showBackgroundLinks]);
+
+  const onSceneReadyRef = useRef(onSceneReady);
+  useEffect(() => {
+    onSceneReadyRef.current = onSceneReady;
+  }, [onSceneReady]);
+
+  // Camera movement, parallax, and idle-orbit tracking refs
+  const hasNotifiedReadyRef = useRef(false);
+  const isDraggingRef = useRef(false);
+  const finePointerRef = useRef(false);
+  const reducedMotionRef = useRef(false);
+  const lastInteractionAtRef = useRef(0);
+  const lastOrbitFrameAtRef = useRef(0);
+  const pointerNormRef = useRef({ x: 0, y: 0 });
+  const parallaxAnchorRef = useRef({ nx: 0, ny: 0 });
+  const parallaxCurrentRef = useRef({ yaw: 0, pitch: 0 });
 
   // Flat array of active node groups to avoid full scene traversal
   const nodeGroupsRef = useRef<THREE.Group[]>([]);
@@ -344,20 +375,114 @@ function ThreeForceGraphComponent({
         needsNextFrame = true;
       }
 
-      // Handle Camera Lock
-      if (state.isCameraLocked && state.selectedNodeId) {
-        const controls = fgRef.current?.controls();
-        if (controls) {
-          // Find the selected node object to get its exact world position
-          const selectedObj = nodeGroupsRef.current.find(obj => obj.userData?.node?.id === state.selectedNodeId);
-          if (selectedObj && selectedObj.parent) {
-            const worldPos = new THREE.Vector3();
-            selectedObj.getWorldPosition(worldPos);
-            // Lerp the target for a smooth tracking effect if it's moving fast
-            controls.target.lerp(worldPos, 0.1);
-            controls.update();
+      // Handle Camera Lock, Idle Auto-Orbit & Differential 3D Rotational Cursor Parallax
+      const controls = fgRef.current?.controls?.();
+      const now = performance.now();
+      const isTransitioning = now < (transitionUntilRef.current ?? 0);
+      const isHoveringTarget = Boolean(state.hoveredNodeId || state.hoveredLink);
+      const isLocked = Boolean(state.isCameraLocked && state.selectedNodeId);
+
+      if (controls) {
+        // NOTE: react-force-graph-3d defaults to Three.js TrackballControls (which has no built-in
+        // `.autoRotate` property and does not lock `camera.up` to world Y). Drive both Idle Orbit
+        // and 3D Cursor Parallax directly via camera-local quaternions so they work at any 360° angle.
+        const shouldAutoRotate = Boolean(
+          !reducedMotionRef.current &&
+          state.ambientDrift &&
+          !isDraggingRef.current &&
+          !isTransitioning &&
+          !isHoveringTarget &&
+          !state.selectedNodeId &&
+          !state.selectedLink &&
+          now - lastInteractionAtRef.current > IDLE_ORBIT_DELAY_MS
+        );
+
+        if (shouldAutoRotate) {
+          const dt =
+            lastOrbitFrameAtRef.current > 0
+              ? Math.min(0.05, (now - lastOrbitFrameAtRef.current) / 1000)
+              : 0.016;
+          lastOrbitFrameAtRef.current = now;
+
+          PARALLAX_OFFSET.copy(camPos).sub(controls.target);
+          if (PARALLAX_OFFSET.lengthSq() > 1e-3) {
+            ORBIT_AXIS.copy(camera.up).normalize();
+            ORBIT_QUAT.setFromAxisAngle(ORBIT_AXIS, IDLE_ORBIT_RAD_PER_SEC * dt);
+            PARALLAX_OFFSET.applyQuaternion(ORBIT_QUAT);
+            camPos.copy(controls.target).add(PARALLAX_OFFSET);
+            camera.lookAt(controls.target);
+            camera.updateMatrixWorld();
+          }
+          needsNextFrame = true;
+        } else {
+          lastOrbitFrameAtRef.current = 0;
+        }
+
+        if (!reducedMotionRef.current && finePointerRef.current && state.cursorParallax) {
+          const maxAngle =
+            PARALLAX_BASE_MAX_ANGLE * Math.max(0.5, Math.min(2.0, state.cameraSensitivity));
+          const cur = parallaxCurrentRef.current;
+          const anchor = parallaxAnchorRef.current;
+          const ptr = pointerNormRef.current;
+
+          let targetYaw = cur.yaw;
+          let targetPitch = cur.pitch;
+
+          if (isDraggingRef.current || isTransitioning || isHoveringTarget || isLocked) {
+            // Freeze parallax while aiming/clicking/dragging/flying & slide anchor so unfreezing never jumps
+            if (maxAngle > 0) {
+              anchor.nx = ptr.x - cur.yaw / maxAngle;
+              anchor.ny = ptr.y - cur.pitch / maxAngle;
+            }
+          } else {
+            targetYaw = Math.max(-maxAngle, Math.min(maxAngle, (ptr.x - anchor.nx) * maxAngle));
+            targetPitch = Math.max(-maxAngle, Math.min(maxAngle, (ptr.y - anchor.ny) * maxAngle));
+          }
+
+          if (
+            Math.abs(targetYaw - cur.yaw) > 0.00008 ||
+            Math.abs(targetPitch - cur.pitch) > 0.00008
+          ) {
+            const nextYaw = cur.yaw + (targetYaw - cur.yaw) * 0.11;
+            const nextPitch = cur.pitch + (targetPitch - cur.pitch) * 0.11;
+            const dYaw = nextYaw - cur.yaw;
+            const dPitch = nextPitch - cur.pitch;
+
+            PARALLAX_OFFSET.copy(camPos).sub(controls.target);
+            if (PARALLAX_OFFSET.lengthSq() > 1e-3) {
+              PARALLAX_UP.copy(camera.up).normalize();
+              PARALLAX_RIGHT.crossVectors(PARALLAX_UP, PARALLAX_OFFSET);
+              if (PARALLAX_RIGHT.lengthSq() > 1e-6) {
+                PARALLAX_RIGHT.normalize();
+                PARALLAX_YAW_QUAT.setFromAxisAngle(PARALLAX_UP, dYaw);
+                PARALLAX_PITCH_QUAT.setFromAxisAngle(PARALLAX_RIGHT, dPitch);
+
+                PARALLAX_OFFSET.applyQuaternion(PARALLAX_YAW_QUAT).applyQuaternion(PARALLAX_PITCH_QUAT);
+                camera.up.applyQuaternion(PARALLAX_PITCH_QUAT).normalize();
+
+                camPos.copy(controls.target).add(PARALLAX_OFFSET);
+                camera.lookAt(controls.target);
+                camera.updateMatrixWorld();
+              }
+            }
+
+            cur.yaw = nextYaw;
+            cur.pitch = nextPitch;
             needsNextFrame = true;
           }
+        }
+      }
+
+      if (isLocked && controls) {
+        // Find the selected node object to get its exact world position
+        const selectedObj = nodeGroupsRef.current.find(obj => obj.userData?.node?.id === state.selectedNodeId);
+        if (selectedObj && selectedObj.parent) {
+          const worldPos = new THREE.Vector3();
+          selectedObj.getWorldPosition(worldPos);
+          // Lerp the target for a smooth tracking effect if it's moving fast
+          controls.target.lerp(worldPos, 0.1);
+          controls.update();
+          needsNextFrame = true;
         }
       }
 
@@ -933,18 +1058,85 @@ function ThreeForceGraphComponent({
     };
 
     frameId = requestAnimationFrame(updateSpritePositions);
-  }, [fgRef]);
+  }, [fgRef, transitionUntilRef]);
 
-  // Hook up OrbitControls listener to trigger animation frame requests when the user drags the camera
+  // Detect pointer capabilities & track viewport cursor movement for 3D parallax and idle-orbit pause
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    finePointerRef.current = window.matchMedia('(pointer: fine)').matches;
+    reducedMotionRef.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    lastInteractionAtRef.current = performance.now();
+
+    const handlePointerMove = (ev: PointerEvent) => {
+      lastInteractionAtRef.current = performance.now();
+      const w = window.innerWidth || 1;
+      const h = window.innerHeight || 1;
+      pointerNormRef.current.x = (ev.clientX / w) * 2 - 1;
+      pointerNormRef.current.y = (ev.clientY / h) * 2 - 1;
+      if (graphState.current.cursorParallax || graphState.current.ambientDrift) {
+        triggerUpdate();
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+    };
+  }, [triggerUpdate]);
+
+  // Periodically check idle threshold when Idle Orbit is enabled so rotation engages after stillness
+  useEffect(() => {
+    if (!ambientDrift) {
+      lastOrbitFrameAtRef.current = 0;
+      return;
+    }
+    const idleInterval = window.setInterval(() => {
+      if (performance.now() - lastInteractionAtRef.current >= IDLE_ORBIT_DELAY_MS) {
+        triggerUpdate();
+      }
+    }, 350);
+    return () => window.clearInterval(idleInterval);
+  }, [ambientDrift, triggerUpdate]);
+
+  // Hook up TrackballControls / OrbitControls damping, sensitivity, drag state & change listener
   useEffect(() => {
     let timer: any;
     let controls: any;
+
+    const handleStart = () => {
+      isDraggingRef.current = true;
+      lastInteractionAtRef.current = performance.now();
+      lastOrbitFrameAtRef.current = 0;
+    };
+
+    const handleEnd = () => {
+      isDraggingRef.current = false;
+      lastInteractionAtRef.current = performance.now();
+      lastOrbitFrameAtRef.current = 0;
+      parallaxAnchorRef.current.nx = pointerNormRef.current.x;
+      parallaxAnchorRef.current.ny = pointerNormRef.current.y;
+      parallaxCurrentRef.current.yaw = 0;
+      parallaxCurrentRef.current.pitch = 0;
+    };
 
     const setupControlsListener = () => {
       if (fgRef.current && fgRef.current.controls) {
         controls = fgRef.current.controls();
         if (controls) {
+          // TrackballControls damping properties (+ OrbitControls fallback)
+          controls.staticMoving = false;
+          controls.dynamicDampingFactor = 0.11;
+          controls.enableDamping = true;
+          controls.dampingFactor = 0.075;
+
+          const sens = graphState.current.cameraSensitivity;
+          controls.rotateSpeed = 1.0 * sens;
+          controls.zoomSpeed = 1.2 * sens;
+          controls.panSpeed = 0.3 * sens;
+
           controls.addEventListener('change', triggerUpdate);
+          controls.addEventListener('start', handleStart);
+          controls.addEventListener('end', handleEnd);
           clearInterval(timer);
         }
       }
@@ -956,9 +1148,26 @@ function ThreeForceGraphComponent({
       clearInterval(timer);
       if (controls) {
         controls.removeEventListener('change', triggerUpdate);
+        controls.removeEventListener('start', handleStart);
+        controls.removeEventListener('end', handleEnd);
       }
     };
   }, [fgRef, triggerUpdate]);
+
+  // Dynamically sync TrackballControls speeds when Movement Sensitivity changes
+  useEffect(() => {
+    const controls = fgRef.current?.controls?.();
+    if (controls) {
+      controls.rotateSpeed = 1.0 * cameraSensitivity;
+      controls.zoomSpeed = 1.2 * cameraSensitivity;
+      controls.panSpeed = 0.3 * cameraSensitivity;
+    }
+    parallaxAnchorRef.current.nx = pointerNormRef.current.x;
+    parallaxAnchorRef.current.ny = pointerNormRef.current.y;
+    parallaxCurrentRef.current.yaw = 0;
+    parallaxCurrentRef.current.pitch = 0;
+    triggerUpdate();
+  }, [cameraSensitivity, cursorParallax, fgRef, triggerUpdate]);
 
   // Wake up render loop when visual props or highlight state change,
   // including a short follow-up after Kapsule's 1ms debounced digest.
@@ -966,7 +1175,7 @@ function ThreeForceGraphComponent({
     triggerUpdate();
     const timer = window.setTimeout(triggerUpdate, 30);
     return () => window.clearTimeout(timer);
-  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, highlightNodes, highlightLinks, dimensions, isCameraLocked, showBackgroundLinks, triggerUpdate]);
+  }, [selectedNodeId, selectedLink, hoveredNodeId, hoveredLink, showLabels, showNeighborLabels, sizeBasis, colorMode, linkColorMode, linkThickness, linkOpacity, cameraSensitivity, cursorParallax, ambientDrift, highlightNodes, highlightLinks, dimensions, isCameraLocked, showBackgroundLinks, triggerUpdate]);
 
   // Reset local list of node groups and trigger frame request on new dataset
   useEffect(() => {
@@ -976,17 +1185,39 @@ function ThreeForceGraphComponent({
     return () => window.clearTimeout(timer);
   }, [displayData, triggerUpdate]);
 
-  // Initial trigger after graph engine is fully initialized
+  // Initial angled vantage & readiness handoff once WebGL engine has attached & painted its first frame
   useEffect(() => {
+    let readyRaf = 0;
     const timer = setInterval(() => {
       if (fgRef.current && fgRef.current.camera && fgRef.current.scene) {
+        const expectedNodes = graphState.current.displayData.nodes.length;
+        const hasAttachedNodes =
+          expectedNodes === 0 || nodeGroupsRef.current.some((g) => g.parent !== null);
+        if (!hasAttachedNodes) return;
+
         clearInterval(timer);
-        // Set initial camera position back, so we aren't inside the graph cluster
-        fgRef.current.cameraPosition({ x: 0, y: 0, z: 800 });
+        const scene = fgRef.current.scene();
+        scene?.updateMatrixWorld?.(true);
+
+        if (!reducedMotionRef.current) {
+          fgRef.current.cameraPosition({ x: 180, y: 120, z: 1450 });
+        } else {
+          fgRef.current.cameraPosition({ x: 0, y: 0, z: 800 });
+        }
         triggerUpdate();
+
+        if (!hasNotifiedReadyRef.current) {
+          readyRaf = window.requestAnimationFrame(() => {
+            hasNotifiedReadyRef.current = true;
+            onSceneReadyRef.current?.();
+          });
+        }
       }
-    }, 100);
-    return () => clearInterval(timer);
+    }, 60);
+    return () => {
+      clearInterval(timer);
+      if (readyRaf) window.cancelAnimationFrame(readyRaf);
+    };
   }, [fgRef, triggerUpdate]);
 
   const handleNodeThreeObject = useCallback((node: any) => {
@@ -1052,6 +1283,8 @@ function ThreeForceGraphComponent({
     } else if (nodeShape === 'trio' || nodeShape === 'pentamer') {
       mesh.quaternion.copy(TRIO_FALLBACK_QUAT);
     }
+    // Start scaled near zero so nodes organically bloom outward on initial mount via updateSpritePositions lerp
+    mesh.scale.setScalar(0.01);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
