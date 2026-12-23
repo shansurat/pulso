@@ -106,17 +106,58 @@ export function DetailOverlay({
             )}
             <div>
               <h3 className="font-bold text-base leading-tight pr-4 text-white">{renderStyledName(selectedNode.name)}</h3>
-              <span className="inline-block mt-1 text-[9px] uppercase tracking-wider bg-neutral-900 border border-neutral-800 text-neutral-400 px-1.5 py-0.5 font-semibold">{selectedNode.group}</span>
+              {selectedNode.group === 'Battle' ? (
+                <span className="inline-block mt-1 text-[9px] uppercase tracking-wider bg-[#eab308]/10 border border-[#eab308]/30 text-[#eab308] px-1.5 py-0.5 font-semibold">
+                  {selectedNode.match_format === '3way'
+                    ? '3-Way Battle'
+                    : selectedNode.match_format === 'royal_rumble'
+                      ? 'Royal Rumble'
+                      : 'Battle'}
+                </span>
+              ) : (
+                <span className="inline-block mt-1 text-[9px] uppercase tracking-wider bg-neutral-900 border border-neutral-800 text-neutral-400 px-1.5 py-0.5 font-semibold">{selectedNode.group}</span>
+              )}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs text-neutral-400 mb-4">
-            {selectedNode.hometown && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Hometown</span><span className="text-neutral-200">{selectedNode.hometown}</span></div>}
-            {selectedNode.total_views != null && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Total Views</span><span className="text-neutral-200">{selectedNode.total_views.toLocaleString()}</span></div>}
-            {selectedNode.battleCount != null && selectedNode.group !== 'Event' && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Total Battles</span><span className="text-neutral-200">{selectedNode.battleCount.toLocaleString()}</span></div>}
-          </div>
+          {selectedNode.group === 'Battle' ? (
+            <div className="grid grid-cols-2 gap-y-3 gap-x-2 text-xs text-neutral-400">
+              {Array.isArray(selectedNode.leagues) && selectedNode.leagues.length > 0 && (
+                <div className="col-span-2">
+                  <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">League</span>
+                  <span className="text-neutral-200">{selectedNode.leagues.join(' × ')}</span>
+                </div>
+              )}
+              {selectedNode.event_name && (
+                <div>
+                  <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Event</span>
+                  <span className="text-neutral-200">
+                    {selectedNode.event_name} {selectedNode.year ? `('${String(selectedNode.year).slice(-2)})` : ''}
+                  </span>
+                </div>
+              )}
+              {selectedNode.match_type && (
+                <div>
+                  <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Type</span>
+                  <span className="text-neutral-200">{selectedNode.match_type}</span>
+                </div>
+              )}
+              {selectedNode.total_views != null && (
+                <div>
+                  <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Views</span>
+                  <span className="text-neutral-200">{formatViews(selectedNode.total_views)}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 text-xs text-neutral-400 mb-4">
+              {selectedNode.hometown && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Hometown</span><span className="text-neutral-200">{selectedNode.hometown}</span></div>}
+              {selectedNode.total_views != null && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Total Views</span><span className="text-neutral-200">{selectedNode.total_views.toLocaleString()}</span></div>}
+              {selectedNode.battleCount != null && selectedNode.group !== 'Event' && <div><span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">Total Battles</span><span className="text-neutral-200">{selectedNode.battleCount.toLocaleString()}</span></div>}
+            </div>
+          )}
 
-          {nodeStats[selectedNode.id] && (
+          {selectedNode.group !== 'Battle' && nodeStats[selectedNode.id] && (
             <div className="bg-neutral-900/50 p-2 flex justify-between text-center text-xs border border-neutral-800">
               <div><span className="block text-[#4ade80] font-bold">{nodeStats[selectedNode.id].wins}</span><span className="text-[9px] text-neutral-500 uppercase">Wins</span></div>
               <div><span className="block text-[#f87171] font-bold">{nodeStats[selectedNode.id].losses}</span><span className="text-[9px] text-neutral-500 uppercase">Losses</span></div>
@@ -125,34 +166,35 @@ export function DetailOverlay({
             </div>
           )}
 
-          {selectedNode.group === 'Battle' && battleParticipants.length > 0 && (
-            <div className="mt-3 pt-3 border-t border-neutral-800">
-              <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-1.5">Participants</span>
-              <div className="flex flex-wrap gap-1">
-                {battleParticipants.map(p => {
-                  const winsLink = displayData.links.find(
-                    l => l.battle_id === selectedNode.id && l.type === 'WON'
-                  );
-                  const winnerId = winsLink ? (typeof winsLink.source === 'object' ? winsLink.source.id : winsLink.source) : null;
-                  const isWinner = p.id === winnerId;
-                  
-                  return (
-                    <div
-                      key={p.id}
-                      className={`text-[10px] px-2 py-0.5 border flex items-center gap-1 ${
-                        isWinner
-                          ? 'bg-green-950/20 border-green-800/30 text-green-400 font-semibold'
-                          : 'bg-neutral-900 border-neutral-800 text-neutral-400'
-                      }`}
-                    >
-                      {isWinner && <Trophy className="w-3 h-3 text-green-400 shrink-0" strokeWidth={2} aria-hidden="true" />}
-                      <span>{p.name}</span>
-                    </div>
-                  );
-                })}
+          {selectedNode.group === 'Battle' && battleParticipants.length > 0 && (() => {
+            const winsLink = displayData.links.find(
+              l => l.battle_id === selectedNode.id && l.type === 'WON'
+            );
+            const winnerId = winsLink ? (typeof winsLink.source === 'object' ? winsLink.source.id : winsLink.source) : null;
+            return (
+              <div className="mt-3 pt-3 border-t border-neutral-800">
+                <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-1.5">Participants</span>
+                <div className="flex flex-wrap gap-1">
+                  {battleParticipants.map(p => {
+                    const isWinner = p.id === winnerId;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`text-[10px] px-2 py-0.5 border flex items-center gap-1 ${
+                          isWinner
+                            ? 'bg-green-950/20 border-green-800/30 text-green-400 font-semibold'
+                            : 'bg-neutral-900 border-neutral-800 text-neutral-400'
+                        }`}
+                      >
+                        {isWinner && <Trophy className="w-3 h-3 text-green-400 shrink-0" strokeWidth={2} aria-hidden="true" />}
+                        <span>{p.name}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

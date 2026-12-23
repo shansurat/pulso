@@ -14,6 +14,11 @@ export interface GraphNode {
   z?: number;
   battleCount?: number;
   memberIds?: string[];
+  event_name?: string | null;
+  year?: number | null;
+  match_format?: string | null;
+  match_type?: string | null;
+  leagues?: string[] | null;
 }
 
 export interface GraphLink {
@@ -347,6 +352,11 @@ export function useGraphData({
         total_views: rumble.view_count,
         hometown: null,
         avatar_url: null,
+        event_name: rumble.event_name || null,
+        year: rumble.year || null,
+        match_format: rumble.match_format || null,
+        match_type: rumble.match_type || null,
+        leagues: rumble.leagues.length > 0 ? rumble.leagues : null,
         ...(coordCount > 0 ? {
           x: sumX / coordCount,
           y: sumY / coordCount,

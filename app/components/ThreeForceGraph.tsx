@@ -31,11 +31,15 @@ const SHARED_DUO_MOLECULE_GEOMETRY = createDuoMoleculeGeometry();
 const SHARED_TRIO_MOLECULE_GEOMETRY = createTrioMoleculeGeometry();
 const SHARED_PENTAMER_MOLECULE_GEOMETRY = createPentamerMoleculeGeometry();
 
-const BATTLE_MATERIAL = new THREE.MeshLambertMaterial({
-  color: '#eab308',
-  transparent: true,
-  opacity: 0.9,
-});
+const BATTLE_NODE_COLOR = '#eab308';
+const BATTLE_NODE_EMISSIVE = '#713f12';
+const BATTLE_NODE_EMISSIVE_INTENSITY = 0.35;
+const BATTLE_SCALE_3WAY = 4.5;
+const BATTLE_SCALE_RUMBLE = 5.2;
+const BATTLE_VIEWS_SCALE_MIN = 4.0;
+const BATTLE_VIEWS_SCALE_SPAN = 3.5;
+const BATTLE_VIEWS_SCALE_MAX = 7.5;
+const BATTLE_VIEWS_REF = 6_000_000;
 
 const NOOP_RAYCAST = () => {};
 
@@ -96,11 +100,18 @@ const SQUAD_SCALE_MIN = 5.8;
 const SQUAD_SCALE_MAX = 9.0;
 
 function computeNodeTargetScale(
-  node: Pick<GraphNode, 'group' | 'total_views' | 'battleCount' | 'memberIds'>,
+  node: Pick<GraphNode, 'group' | 'total_views' | 'battleCount' | 'memberIds' | 'match_format'>,
   sizeBasis: 'battles' | 'views'
 ): number {
   if (node.group === 'Battle') {
-    return 2.0;
+    if (sizeBasis === 'views') {
+      const views = Math.max(0, node.total_views ?? 0);
+      const scaled =
+        BATTLE_VIEWS_SCALE_MIN +
+        Math.pow(views / BATTLE_VIEWS_REF, 0.4) * BATTLE_VIEWS_SCALE_SPAN;
+      return Math.max(BATTLE_VIEWS_SCALE_MIN, Math.min(BATTLE_VIEWS_SCALE_MAX, scaled));
+    }
+    return node.match_format === '3way' ? BATTLE_SCALE_3WAY : BATTLE_SCALE_RUMBLE;
   }
 
   if (node.group === 'Team') {
@@ -139,7 +150,12 @@ function getNodeDirectionalExtent(
   scaleOverride?: number
 ): number {
   const scale = scaleOverride ?? (mesh.scale.x || 1);
-  const shape = mesh.userData.nodeShape as 'duo' | 'trio' | 'pentamer' | undefined;
+  const shape = mesh.userData.nodeShape as 'duo' | 'trio' | 'pentamer' | 'octahedron' | undefined;
+  if (shape === 'octahedron') {
+    INV_QUAT.copy(mesh.quaternion).invert();
+    LOCAL_DIR.copy(worldDir).applyQuaternion(INV_QUAT);
+    return Math.max(Math.abs(LOCAL_DIR.x), Math.abs(LOCAL_DIR.y), Math.abs(LOCAL_DIR.z)) * scale;
+  }
   if (shape === 'duo') {
     DUO_WORLD_AXIS.set(1, 0, 0).applyQuaternion(mesh.quaternion);
     return (DUO_HALF_SEPARATION * Math.abs(DUO_WORLD_AXIS.dot(worldDir)) + DUO_LOBE_RADIUS) * scale;
@@ -298,12 +314,10 @@ function ThreeForceGraphComponent({
     return new Set(emcees.slice(0, 30).map(n => n.id));
   }, [displayData.nodes]);
 
-  // Derive active hovered node (excluding invisible Battle hubs)
+  // Derive active hovered node for the anchored single-line tooltip
   const hoveredNode = useMemo(() => {
     if (!hoveredNodeId) return null;
-    const node = displayData.nodes.find((n) => n.id === hoveredNodeId);
-    if (!node || node.group === 'Battle') return null;
-    return node;
+    return displayData.nodes.find((n) => n.id === hoveredNodeId) ?? null;
   }, [hoveredNodeId, displayData.nodes]);
 
   // Pre-compute inverse-degree thickness multipliers per visible link (O(E) once per filter change):
@@ -659,16 +673,10 @@ function ThreeForceGraphComponent({
         const mesh = obj.getObjectByName('node-mesh') as THREE.Mesh | undefined;
         const initialNode = obj.userData.node;
 
-        if (!sprite || !mesh || !initialNode) return;
+        if (!mesh || !initialNode) return;
 
         // Retrieve fresh node properties (e.g. updated battleCount)
         const node = nodeMap.get(initialNode.id) || initialNode;
-
-        if (node.group === 'Battle') {
-          if (mesh.visible !== false) mesh.visible = false;
-          if (sprite.visible !== false) sprite.visible = false;
-          return; // Skip all other visual logic for invisible hub nodes
-        }
 
         const isCenter = state.selectedNodeId === node.id;
         const isHighlighted = state.highlightNodes.has(node.id);
@@ -689,30 +697,30 @@ function ThreeForceGraphComponent({
         if (obj.renderOrder !== targetRenderOrder) {
           obj.renderOrder = targetRenderOrder;
           mesh.renderOrder = targetRenderOrder;
-          sprite.renderOrder = 30; // Sprites always render on top
+          if (sprite) sprite.renderOrder = 30; // Sprites always render on top
           needsNextFrame = true;
         }
 
         if (!obj.userData.originalRaycast) {
           obj.userData.originalRaycast = obj.raycast;
           mesh.userData.originalRaycast = mesh.raycast;
-          sprite.userData.originalRaycast = sprite.raycast;
+          if (sprite) sprite.userData.originalRaycast = sprite.raycast;
         }
 
         if (state.selectedNodeId || state.selectedLink) {
           if (!isCenter && !isHighlighted) {
-            obj.raycast = () => { }; // Disable all interaction
-            mesh.raycast = () => { };
-            sprite.raycast = () => { };
+            obj.raycast = NOOP_RAYCAST; // Disable all interaction
+            mesh.raycast = NOOP_RAYCAST;
+            if (sprite) sprite.raycast = NOOP_RAYCAST;
           } else {
             obj.raycast = obj.userData.originalRaycast;
             mesh.raycast = mesh.userData.originalRaycast;
-            sprite.raycast = sprite.userData.originalRaycast;
+            if (sprite) sprite.raycast = sprite.userData.originalRaycast;
           }
         } else {
           obj.raycast = obj.userData.originalRaycast;
           mesh.raycast = mesh.userData.originalRaycast;
-          sprite.raycast = sprite.userData.originalRaycast;
+          if (sprite) sprite.raycast = sprite.userData.originalRaycast;
         }
 
         if (mesh.material) {
@@ -747,7 +755,7 @@ function ThreeForceGraphComponent({
           }
         }
 
-        if (sprite.material) {
+        if (sprite && sprite.material) {
           if (sprite.material.depthTest !== false) {
             sprite.material.depthTest = false;
             sprite.material.needsUpdate = true;
@@ -784,9 +792,15 @@ function ThreeForceGraphComponent({
           else targetColorStr = state.colorMode === 'winRate' ? getWinRateColor(state.nodeStats[node.id]?.winRate ?? 0.5) : '#a3a3a3';
         }
 
-        // Only modify materials for non-shared nodes (like Emcees and Teams)
-        if (node.group !== 'Battle' && mesh.userData.currentColor !== targetColorStr) {
-          (mesh.material as THREE.MeshLambertMaterial).color.set(targetColorStr);
+        // Update per-node Lambert material color (and Battle emissive floor when dimmed/active)
+        if (mesh.userData.currentColor !== targetColorStr) {
+          const lambertMat = mesh.material as THREE.MeshLambertMaterial;
+          lambertMat.color.set(targetColorStr);
+          if (node.group === 'Battle') {
+            const isDimmed = targetColorStr === '#333333';
+            lambertMat.emissive.set(isDimmed ? '#000000' : BATTLE_NODE_EMISSIVE);
+            lambertMat.emissiveIntensity = isDimmed ? 0 : BATTLE_NODE_EMISSIVE_INTENSITY;
+          }
           mesh.userData.currentColor = targetColorStr;
           needsNextFrame = true;
         }
@@ -868,7 +882,8 @@ function ThreeForceGraphComponent({
           }
         }
 
-        // Text labels visibility
+        // Text labels visibility (Battle hubs intentionally omit ambient 3D SpriteText)
+        if (!sprite) return;
         if (!state.showLabels) {
           if (sprite.visible) {
             sprite.visible = false;
@@ -991,7 +1006,7 @@ function ThreeForceGraphComponent({
         const hoveredMesh = hoveredGroup?.getObjectByName('node-mesh') as THREE.Mesh | undefined;
         const hoveredData = hoveredGroup?.userData?.node;
 
-        if (!hoveredGroup || !hoveredMesh || !hoveredData || hoveredData.group === 'Battle') {
+        if (!hoveredGroup || !hoveredMesh || !hoveredData) {
           if (lastTip.visible) {
             tooltipEl.style.opacity = '0';
             lastTip.visible = false;
@@ -1278,26 +1293,35 @@ function ThreeForceGraphComponent({
     const isAnchor = topAnchorNodeIds.has(node.id);
     group.userData = { node, isAnchor };
 
-    // Select material & geometry based on group (2-member Teams use O2 duo, 3-member Teams use
-    // equilateral 3-sphere trimer, 5-member Teams use 5-sphere trigonal bipyramid pentamer;
-    // every Team gets its own MeshLambertMaterial so selection dimming never leaks)
+    // Select material & geometry based on group (Battle hubs use faceted gold octahedron;
+    // 2-member Teams use O2 duo, 3-member Teams use equilateral 3-sphere trimer, 5-member Teams
+    // use 5-sphere trigonal bipyramid pentamer; every node gets its own MeshLambertMaterial so
+    // selection dimming never leaks across instances)
     const memberCount = node.group === 'Team' ? (node.memberIds?.length ?? 0) : 0;
-    const nodeShape: 'duo' | 'trio' | 'pentamer' | undefined =
-      memberCount === 2
-        ? 'duo'
-        : memberCount === 3
-          ? 'trio'
-          : memberCount >= 5
-            ? 'pentamer'
-            : undefined;
+    const nodeShape: 'duo' | 'trio' | 'pentamer' | 'octahedron' | undefined =
+      node.group === 'Battle'
+        ? 'octahedron'
+        : memberCount === 2
+          ? 'duo'
+          : memberCount === 3
+            ? 'trio'
+            : memberCount >= 5
+              ? 'pentamer'
+              : undefined;
     let geometry: THREE.BufferGeometry = SHARED_SPHERE_GEOMETRY;
     let color = '#a3a3a3';
     let material: THREE.Material;
 
     if (node.group === 'Battle') {
       geometry = SHARED_OCTAHEDRON_GEOMETRY;
-      color = '#eab308';
-      material = BATTLE_MATERIAL;
+      color = BATTLE_NODE_COLOR;
+      material = new THREE.MeshLambertMaterial({
+        color,
+        emissive: BATTLE_NODE_EMISSIVE,
+        emissiveIntensity: BATTLE_NODE_EMISSIVE_INTENSITY,
+        transparent: true,
+        opacity: 0.9,
+      });
     } else if (node.group === 'Team') {
       geometry =
         nodeShape === 'duo'
@@ -1341,10 +1365,8 @@ function ThreeForceGraphComponent({
     mesh.receiveShadow = true;
     group.add(mesh);
 
-    // Completely hide the node visually if it's a Battle hub, and avoid creating text sprites for hubs
-    if (node.group === 'Battle') {
-      mesh.visible = false;
-    } else {
+    // Avoid creating ambient 3D text sprites for Battle hubs (shown via hover tooltip & DetailOverlay)
+    if (node.group !== 'Battle') {
       // Create text label
       const cleanLabel = node.name.replaceAll(' & ', ' / ');
       const sprite = new SpriteText(cleanLabel);
