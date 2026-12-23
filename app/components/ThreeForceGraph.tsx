@@ -1020,7 +1020,7 @@ function ThreeForceGraphComponent({
         const hoveredMesh = hoveredGroup?.getObjectByName('node-mesh') as THREE.Mesh | undefined;
         const hoveredData = hoveredGroup?.userData?.node;
 
-        if (isIdleOrbitingRef.current || !hoveredGroup || !hoveredMesh || !hoveredData) {
+        if (!finePointerRef.current || isIdleOrbitingRef.current || !hoveredGroup || !hoveredMesh || !hoveredData) {
           if (lastTip.visible) {
             tooltipEl.style.opacity = '0';
             lastTip.visible = false;
@@ -1174,10 +1174,18 @@ function ThreeForceGraphComponent({
       lastOrbitFrameAtRef.current = 0;
     };
 
+    const handlePointerDown = () => {
+      lastInteractionAtRef.current = performance.now();
+      isIdleOrbitingRef.current = false;
+      lastOrbitFrameAtRef.current = 0;
+    };
+
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
     window.addEventListener('wheel', handleWheel, { passive: true });
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('wheel', handleWheel);
     };
   }, [triggerUpdate]);
@@ -1230,9 +1238,16 @@ function ThreeForceGraphComponent({
           controls.dampingFactor = 0.075;
 
           const sens = graphState.current.cameraSensitivity;
-          controls.rotateSpeed = 1.0 * sens;
-          controls.zoomSpeed = 1.2 * sens;
+          const isFine = finePointerRef.current;
+          controls.rotateSpeed = (isFine ? 1.0 : 0.85) * sens;
+          controls.zoomSpeed = (isFine ? 1.2 : 1.0) * sens;
           controls.panSpeed = 0.3 * sens;
+
+          // Cap WebGL pixel ratio at 2x to prevent 3x OLED phones from burning 9x GPU fill-rate
+          const renderer = fgRef.current.renderer?.();
+          if (renderer && typeof renderer.setPixelRatio === 'function' && typeof window !== 'undefined') {
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          }
 
           controls.addEventListener('change', triggerUpdate);
           controls.addEventListener('start', handleStart);
@@ -1258,8 +1273,9 @@ function ThreeForceGraphComponent({
   useEffect(() => {
     const controls = fgRef.current?.controls?.();
     if (controls) {
-      controls.rotateSpeed = 1.0 * cameraSensitivity;
-      controls.zoomSpeed = 1.2 * cameraSensitivity;
+      const isFine = finePointerRef.current;
+      controls.rotateSpeed = (isFine ? 1.0 : 0.85) * cameraSensitivity;
+      controls.zoomSpeed = (isFine ? 1.2 : 1.0) * cameraSensitivity;
       controls.panSpeed = 0.3 * cameraSensitivity;
     }
     parallaxAnchorRef.current.nx = pointerNormRef.current.x;
@@ -1558,7 +1574,7 @@ function ThreeForceGraphComponent({
 
         nodeLabel={() => ''}
         linkLabel={(link: any) => {
-          if (isIdleOrbitingRef.current) return '';
+          if (!finePointerRef.current || isIdleOrbitingRef.current) return '';
           if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) return '';
           return handleLinkLabel(link);
         }}
@@ -1573,7 +1589,7 @@ function ThreeForceGraphComponent({
           handleSearchSelect(node);
         }}
         onNodeHover={(node: any) => {
-          if (isIdleOrbitingRef.current) {
+          if (!finePointerRef.current || isIdleOrbitingRef.current) {
             if (node) setHoveredNodeId(null);
             return;
           }
@@ -1584,7 +1600,7 @@ function ThreeForceGraphComponent({
           setHoveredNodeId(node ? node.id : null);
         }}
         onLinkHover={(link: any) => {
-          if (isIdleOrbitingRef.current) {
+          if (!finePointerRef.current || isIdleOrbitingRef.current) {
             if (link) setHoveredLink(null);
             return;
           }

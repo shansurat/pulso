@@ -11,6 +11,8 @@ interface SearchBarProps {
   setSearchQuery: (query: string) => void;
   results: GraphNode[];
   onSelect: (node: GraphNode) => void;
+  isMobileOpen: boolean;
+  onCloseMobile: () => void;
 }
 
 export function SearchBar({
@@ -18,20 +20,24 @@ export function SearchBar({
   setSearchQuery,
   results,
   onSelect,
+  isMobileOpen,
+  onCloseMobile,
 }: SearchBarProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isDesktopOpen, setIsDesktopOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const desktopContainerRef = useRef<HTMLDivElement>(null);
+  const desktopInputRef = useRef<HTMLInputElement>(null);
+  const mobileInputRef = useRef<HTMLInputElement>(null);
+  const desktopListRef = useRef<HTMLDivElement>(null);
 
   const visibleResults = results.slice(0, 40);
   const clampedActiveIndex =
     visibleResults.length > 0 ? Math.min(activeIndex, visibleResults.length - 1) : -1;
-  const showDropdown = isOpen && searchQuery.trim().length > 0;
+  const showDesktopDropdown = isDesktopOpen && searchQuery.trim().length > 0;
+  const showMobileDropdown = isMobileOpen && searchQuery.trim().length > 0;
 
-  // Global "/" shortcut to focus search input when not already typing
+  // Global "/" shortcut on desktop to focus search input when not already typing
   useEffect(() => {
     const handleGlobalKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== '/' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -40,51 +46,81 @@ export function SearchBar({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
         return;
       }
-      ev.preventDefault();
-      inputRef.current?.focus();
-      setIsOpen(true);
+      if (desktopInputRef.current && desktopInputRef.current.offsetParent !== null) {
+        ev.preventDefault();
+        desktopInputRef.current.focus();
+        setIsDesktopOpen(true);
+      }
     };
     document.addEventListener('keydown', handleGlobalKeyDown);
     return () => document.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  // Dismiss dropdown on outside click
+  // Auto-focus mobile search input when overlay opens
   useEffect(() => {
-    if (!showDropdown) return;
+    if (!isMobileOpen) return;
+    const raf = requestAnimationFrame(() => {
+      mobileInputRef.current?.focus();
+    });
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !ev.defaultPrevented) {
+        ev.preventDefault();
+        setSearchQuery('');
+        onCloseMobile();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMobileOpen, onCloseMobile, setSearchQuery]);
+
+  // Dismiss desktop dropdown on outside click
+  useEffect(() => {
+    if (!showDesktopDropdown) return;
     const handlePointerDown = (ev: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
-        setIsOpen(false);
+      if (desktopContainerRef.current && !desktopContainerRef.current.contains(ev.target as Node)) {
+        setIsDesktopOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
     return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [showDropdown]);
+  }, [showDesktopDropdown]);
 
-  // Keep active keyboard-navigated item scrolled into view
+  // Keep active keyboard-navigated desktop item scrolled into view
   useEffect(() => {
-    if (!showDropdown || clampedActiveIndex < 0 || !listRef.current) return;
-    const el = listRef.current.children[clampedActiveIndex] as HTMLElement | undefined;
+    if (!showDesktopDropdown || clampedActiveIndex < 0 || !desktopListRef.current) return;
+    const el = desktopListRef.current.children[clampedActiveIndex] as HTMLElement | undefined;
     el?.scrollIntoView({ block: 'nearest' });
-  }, [clampedActiveIndex, showDropdown]);
+  }, [clampedActiveIndex, showDesktopDropdown]);
 
   const handleSelectNode = (node: GraphNode) => {
     onSelect(node);
     setSearchQuery('');
-    setIsOpen(false);
+    setIsDesktopOpen(false);
     setActiveIndex(0);
-    inputRef.current?.blur();
+    desktopInputRef.current?.blur();
+    mobileInputRef.current?.blur();
+    onCloseMobile();
   };
 
-  const handleInputKeyDown = (ev: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleInputKeyDown = (ev: React.KeyboardEvent<HTMLInputElement>, isMobile: boolean) => {
     if (ev.key === 'Escape') {
       ev.preventDefault();
-      setIsOpen(false);
+      setIsDesktopOpen(false);
       if (searchQuery) setSearchQuery('');
-      inputRef.current?.blur();
+      if (isMobile) {
+        mobileInputRef.current?.blur();
+        onCloseMobile();
+      } else {
+        desktopInputRef.current?.blur();
+      }
       return;
     }
 
-    if (!showDropdown || visibleResults.length === 0) return;
+    const dropdownVisible = isMobile ? showMobileDropdown : showDesktopDropdown;
+    if (!dropdownVisible || visibleResults.length === 0) return;
 
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
@@ -98,166 +134,261 @@ export function SearchBar({
     }
   };
 
-  return (
-    <div
-      ref={containerRef}
-      className="absolute top-6 left-1/2 -translate-x-1/2 w-96 max-md:top-14 max-md:left-4 max-md:right-4 max-md:translate-x-0 max-md:w-auto z-[65] pointer-events-auto"
-    >
-      <div className="relative">
-        <div
-          className={`flex items-center bg-[#0d0d0d]/95 backdrop-blur-md border shadow-2xl px-3 py-2 rounded-none transition-colors ${
-            isFocused ? 'border-neutral-600' : 'border-neutral-800 hover:border-neutral-700'
-          }`}
-        >
-          <Search
-            className={`w-3.5 h-3.5 mr-2 shrink-0 transition-colors ${
-              isFocused ? 'text-neutral-300' : 'text-neutral-500'
-            }`}
-            strokeWidth={2}
-            aria-hidden="true"
-          />
-          <input
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-label="Search emcee, team, or battle"
-            aria-expanded={showDropdown}
-            aria-controls="pulso-search-results"
-            aria-autocomplete="list"
-            placeholder="Search emcee, team, or battle..."
-            value={searchQuery}
-            onFocus={() => {
-              setIsFocused(true);
-              setIsOpen(true);
-            }}
-            onBlur={() => setIsFocused(false)}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setIsOpen(true);
-              setActiveIndex(0);
-            }}
-            onKeyDown={handleInputKeyDown}
-            className="w-full bg-transparent text-neutral-200 text-xs focus:outline-none placeholder-neutral-600"
-          />
+  const renderResultRows = (isMobile: boolean) => (
+    <>
+      {visibleResults.map((node, idx) => {
+        const isHighlighted = !isMobile && idx === clampedActiveIndex;
+        const memberCount = node.group === 'Team' ? (node.memberIds?.length ?? 0) : 0;
+        const teamColor = node.group === 'Team' ? getTeamNodeColor(memberCount) : null;
 
-          {searchQuery ? (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setActiveIndex(0);
-                inputRef.current?.focus();
+        return (
+          <button
+            key={node.id}
+            type="button"
+            role="option"
+            aria-selected={isHighlighted}
+            onMouseEnter={() => !isMobile && setActiveIndex(idx)}
+            onMouseDown={(ev) => {
+              if (!isMobile) {
+                ev.preventDefault();
+                handleSelectNode(node);
+              }
+            }}
+            onClick={() => {
+              if (isMobile) handleSelectNode(node);
+            }}
+            className={`w-full text-left px-3 flex items-center gap-2.5 transition-colors border-none cursor-pointer ${
+              isMobile ? 'py-2.5 text-sm' : 'py-2 text-xs'
+            } ${
+              isHighlighted
+                ? 'bg-neutral-800/90 text-white'
+                : 'text-neutral-300 hover:bg-neutral-900 hover:text-white active:bg-neutral-800'
+            }`}
+          >
+            {node.avatar_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={node.avatar_url}
+                alt=""
+                className={`${
+                  isMobile ? 'w-6 h-6' : 'w-5 h-5'
+                } rounded-none object-cover object-[50%_20%] border border-neutral-800 shrink-0`}
+              />
+            ) : node.group === 'Battle' ? (
+              <div
+                className={`${
+                  isMobile ? 'w-6 h-6' : 'w-5 h-5'
+                } bg-[#eab308]/10 border border-[#eab308]/30 flex items-center justify-center shrink-0 rounded-none text-[#eab308]`}
+              >
+                <Swords className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+              </div>
+            ) : node.group === 'Team' && teamColor ? (
+              <div
+                className={`${
+                  isMobile ? 'w-6 h-6' : 'w-5 h-5'
+                } border flex items-center justify-center shrink-0 rounded-none`}
+                style={{
+                  color: teamColor,
+                  borderColor: `${teamColor}4d`,
+                  backgroundColor: `${teamColor}1a`,
+                }}
+              >
+                <Users className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+              </div>
+            ) : (
+              <div
+                className={`${
+                  isMobile ? 'w-6 h-6 text-[10px]' : 'w-5 h-5 text-[9px]'
+                } bg-neutral-900 border border-neutral-800 flex items-center justify-center font-semibold shrink-0 rounded-none text-neutral-400`}
+              >
+                {node.name.charAt(0).toUpperCase()}
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium">{node.name}</div>
+              {node.group === 'Battle' && node.event_name && (
+                <div className="truncate text-[10px] text-neutral-500">
+                  {node.event_name}
+                  {node.year ? ` ('${String(node.year).slice(-2)})` : ''}
+                </div>
+              )}
+            </div>
+
+            {node.group === 'Battle' ? (
+              <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 bg-[#eab308]/10 border border-[#eab308]/30 text-[#eab308] font-semibold shrink-0">
+                {formatMatchFormat(node.match_format) || 'Battle'}
+              </span>
+            ) : node.group === 'Team' && teamColor ? (
+              <span
+                className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border font-semibold shrink-0"
+                style={{
+                  color: teamColor,
+                  borderColor: `${teamColor}4d`,
+                  backgroundColor: `${teamColor}1a`,
+                }}
+              >
+                {getTeamTierLabel(memberCount)}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+
+      {visibleResults.length === 0 && (
+        <div className="px-3 py-4 text-xs text-neutral-600 text-center">
+          No matching emcees, teams, or battles
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop Command Search Bar (md+) */}
+      <div
+        ref={desktopContainerRef}
+        className="hidden md:block absolute top-6 left-1/2 -translate-x-1/2 w-96 z-[65] pointer-events-auto"
+      >
+        <div className="relative">
+          <div
+            className={`flex items-center bg-[#0d0d0d]/95 backdrop-blur-md border shadow-2xl px-3 py-2 rounded-none transition-colors ${
+              isFocused ? 'border-neutral-600' : 'border-neutral-800 hover:border-neutral-700'
+            }`}
+          >
+            <Search
+              className={`w-3.5 h-3.5 mr-2 shrink-0 transition-colors ${
+                isFocused ? 'text-neutral-300' : 'text-neutral-500'
+              }`}
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+            <input
+              ref={desktopInputRef}
+              type="text"
+              role="combobox"
+              aria-label="Search emcee, team, or battle"
+              aria-expanded={showDesktopDropdown}
+              aria-controls="pulso-search-results"
+              aria-autocomplete="list"
+              placeholder="Search emcee, team, or battle..."
+              value={searchQuery}
+              onFocus={() => {
+                setIsFocused(true);
+                setIsDesktopOpen(true);
               }}
-              aria-label="Clear search"
-              className="ml-1.5 text-neutral-500 hover:text-white transition-colors cursor-pointer shrink-0"
+              onBlur={() => setIsFocused(false)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsDesktopOpen(true);
+                setActiveIndex(0);
+              }}
+              onKeyDown={(ev) => handleInputKeyDown(ev, false)}
+              className="w-full bg-transparent text-neutral-200 text-xs focus:outline-none placeholder-neutral-600"
+            />
+
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setActiveIndex(0);
+                  desktopInputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                className="ml-1.5 text-neutral-500 hover:text-white transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+              </button>
+            ) : (
+              !isFocused && (
+                <kbd className="ml-2 px-1.5 py-0.5 text-[9px] font-mono text-neutral-500 bg-neutral-900 border border-neutral-800 shrink-0 select-none">
+                  /
+                </kbd>
+              )
+            )}
+          </div>
+
+          {showDesktopDropdown && (
+            <div
+              ref={desktopListRef}
+              id="pulso-search-results"
+              role="listbox"
+              className="absolute top-full left-0 right-0 mt-1 bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 max-h-64 overflow-y-auto custom-scrollbar shadow-2xl rounded-none"
             >
-              <X className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-            </button>
-          ) : (
-            !isFocused && (
-              <kbd className="max-md:hidden ml-2 px-1.5 py-0.5 text-[9px] font-mono text-neutral-500 bg-neutral-900 border border-neutral-800 shrink-0 select-none">
-                /
-              </kbd>
-            )
+              {renderResultRows(false)}
+            </div>
           )}
         </div>
+      </div>
 
-        {showDropdown && (
+      {/* Mobile Expandable Full-Width Search Overlay (< md) */}
+      {isMobileOpen && (
+        <div className="md:hidden fixed inset-0 z-[70] pointer-events-auto">
+          {/* Tap-to-dismiss scrim */}
           <div
-            ref={listRef}
-            id="pulso-search-results"
-            role="listbox"
-            className="absolute top-full left-0 right-0 mt-1 bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 max-h-64 overflow-y-auto custom-scrollbar shadow-2xl rounded-none"
-          >
-            {visibleResults.map((node, idx) => {
-              const isHighlighted = idx === clampedActiveIndex;
-              const memberCount = node.group === 'Team' ? (node.memberIds?.length ?? 0) : 0;
-              const teamColor = node.group === 'Team' ? getTeamNodeColor(memberCount) : null;
+            aria-hidden="true"
+            onClick={() => {
+              setSearchQuery('');
+              onCloseMobile();
+            }}
+            className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+          />
 
-              return (
-                <button
-                  key={node.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isHighlighted}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onMouseDown={(ev) => {
-                    // Prevent input blur before selection fires
-                    ev.preventDefault();
-                    handleSelectNode(node);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2.5 transition-colors border-none cursor-pointer ${
-                    isHighlighted
-                      ? 'bg-neutral-800/90 text-white'
-                      : 'text-neutral-400 hover:bg-neutral-900 hover:text-white'
-                  }`}
-                >
-                  {node.avatar_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={node.avatar_url}
-                      alt=""
-                      className="w-5 h-5 rounded-none object-cover border border-neutral-800 shrink-0"
-                    />
-                  ) : node.group === 'Battle' ? (
-                    <div className="w-5 h-5 bg-[#eab308]/10 border border-[#eab308]/30 flex items-center justify-center shrink-0 rounded-none text-[#eab308]">
-                      <Swords className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
-                    </div>
-                  ) : node.group === 'Team' && teamColor ? (
-                    <div
-                      className="w-5 h-5 border flex items-center justify-center shrink-0 rounded-none"
-                      style={{
-                        color: teamColor,
-                        borderColor: `${teamColor}4d`,
-                        backgroundColor: `${teamColor}1a`,
-                      }}
-                    >
-                      <Users className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
-                    </div>
-                  ) : (
-                    <div className="w-5 h-5 bg-neutral-900 border border-neutral-800 flex items-center justify-center text-[9px] font-semibold shrink-0 rounded-none text-neutral-400">
-                      {node.name.charAt(0).toUpperCase()}
-                    </div>
-                  )}
+          {/* Top full-width 0px search bar (16px input prevents iOS Safari auto-zoom) */}
+          <div className="relative mx-4 mt-[max(1rem,env(safe-area-inset-top))]">
+            <div className="flex items-center bg-[#0d0d0d] border border-neutral-700 shadow-2xl px-3 py-2 rounded-none">
+              <Search
+                className="w-4 h-4 mr-2.5 text-neutral-400 shrink-0"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <input
+                ref={mobileInputRef}
+                type="text"
+                role="combobox"
+                aria-label="Search emcee, team, or battle"
+                aria-expanded={showMobileDropdown}
+                aria-controls="pulso-mobile-search-results"
+                aria-autocomplete="list"
+                placeholder="Search emcee, team, or battle..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setActiveIndex(0);
+                }}
+                onKeyDown={(ev) => handleInputKeyDown(ev, true)}
+                className="w-full bg-transparent text-neutral-100 text-base leading-normal focus:outline-none placeholder-neutral-600"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (searchQuery) {
+                    setSearchQuery('');
+                    mobileInputRef.current?.focus();
+                  } else {
+                    onCloseMobile();
+                  }
+                }}
+                aria-label={searchQuery ? 'Clear search' : 'Close search'}
+                className="ml-2 p-1.5 -mr-1 text-neutral-400 hover:text-white transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+              </button>
+            </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{node.name}</div>
-                    {node.group === 'Battle' && node.event_name && (
-                      <div className="truncate text-[10px] text-neutral-500">
-                        {node.event_name}
-                        {node.year ? ` ('${String(node.year).slice(-2)})` : ''}
-                      </div>
-                    )}
-                  </div>
-
-                  {node.group === 'Battle' ? (
-                    <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 bg-[#eab308]/10 border border-[#eab308]/30 text-[#eab308] font-semibold shrink-0">
-                      {formatMatchFormat(node.match_format) || 'Battle'}
-                    </span>
-                  ) : node.group === 'Team' && teamColor ? (
-                    <span
-                      className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border font-semibold shrink-0"
-                      style={{
-                        color: teamColor,
-                        borderColor: `${teamColor}4d`,
-                        backgroundColor: `${teamColor}1a`,
-                      }}
-                    >
-                      {getTeamTierLabel(memberCount)}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-
-            {visibleResults.length === 0 && (
-              <div className="px-3 py-3 text-xs text-neutral-600 text-center">
-                No matching emcees, teams, or battles
+            {showMobileDropdown && (
+              <div
+                id="pulso-mobile-search-results"
+                role="listbox"
+                className="mt-1 bg-[#0d0d0d] border border-neutral-800 max-h-[45dvh] overflow-y-auto overscroll-contain custom-scrollbar shadow-2xl rounded-none divide-y divide-neutral-900"
+              >
+                {renderResultRows(true)}
               </div>
             )}
           </div>
-        )}
-      </div>
-    </div>
+        </div>
+      )}
+    </>
   );
 }

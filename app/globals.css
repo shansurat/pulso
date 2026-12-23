@@ -19,10 +19,12 @@
   }
 }
 
+html,
 body {
-  background: var(--background);
+  background-color: #000000;
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+  overscroll-behavior: none;
 }
 
 /* Subtle Scrollbar Theme */
@@ -103,6 +105,23 @@ input[type="range"].pulso-range::-moz-range-thumb:hover {
 input[type="range"].pulso-range:focus-visible {
   outline: 1px solid #737373;
   outline-offset: 4px;
+}
+
+/* Comfortable touch hit target for sliders on coarse pointers (phones/tablets) */
+@media (pointer: coarse) {
+  input[type="range"].pulso-range {
+    height: 4px;
+  }
+
+  input[type="range"].pulso-range::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+  }
+
+  input[type="range"].pulso-range::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 /* 3D Flip Card utilities for DetailOverlay */

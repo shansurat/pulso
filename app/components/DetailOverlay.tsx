@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   CircleX,
   Crosshair,
   MapPin,
@@ -82,7 +84,7 @@ function CardActions({
       <button
         type="button"
         onClick={onToggleLock}
-        className={`relative p-1 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${shadowClass} ${
+        className={`relative p-1.5 md:p-1 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${shadowClass} ${
           isCameraLocked
             ? 'text-white'
             : overImage
@@ -97,25 +99,25 @@ function CardActions({
         aria-label={isCameraLocked ? 'Unlock Camera' : 'Lock Camera to Node'}
         aria-pressed={isCameraLocked}
       >
-        <Crosshair className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
+        <Crosshair className="w-4 h-4 md:w-3.5 md:h-3.5" strokeWidth={1.9} aria-hidden="true" />
         {isCameraLocked && (
           <span
             aria-hidden="true"
-            className="absolute bottom-0 left-1/2 -translate-x-1/2 w-1.5 h-px bg-white/80"
+            className="absolute bottom-0.5 md:bottom-0 left-1/2 -translate-x-1/2 w-1.5 h-px bg-white/80"
           />
         )}
       </button>
       <button
         type="button"
         onClick={onClose}
-        className={`p-1 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${shadowClass} ${
+        className={`p-1.5 md:p-1 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${shadowClass} ${
           overImage
             ? 'text-white/70 hover:text-white'
             : 'text-neutral-500 hover:text-white'
         }`}
         aria-label="Close details"
       >
-        <X className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
+        <X className="w-4 h-4 md:w-3.5 md:h-3.5" strokeWidth={1.9} aria-hidden="true" />
       </button>
     </div>
   );
@@ -161,6 +163,8 @@ export function DetailOverlay({
   const [failedAvatarId, setFailedAvatarId] = useState<string | null>(null);
   const [flippedNodeId, setFlippedNodeId] = useState<string | null>(null);
   const [expandedBioNodeId, setExpandedBioNodeId] = useState<string | null>(null);
+  const [expandedMobileNodeId, setExpandedMobileNodeId] = useState<string | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
 
   // Dismiss selected node or link card with Escape (respecting higher-priority popovers)
   useEffect(() => {
@@ -345,8 +349,12 @@ export function DetailOverlay({
   );
 
   const isFlipped = Boolean(selectedNode && hasBackContent && flippedNodeId === selectedNode.id);
+  const isMobileExpandable = Boolean(hasBackContent || hasHeroPortrait);
+  const isMobileExpanded = Boolean(
+    selectedNode && isMobileExpandable && expandedMobileNodeId === selectedNode.id
+  );
 
-  // Build concise, accurate footer flip label reflecting what lives on the back face
+  // Build concise, accurate footer flip/expand label reflecting available details
   const backTriggerLabel = useMemo(() => {
     if (!selectedNode || selectedNode.group === 'Battle') return '';
     const labels: string[] = [];
@@ -354,11 +362,11 @@ export function DetailOverlay({
     if (selectedNode.group === 'Team' && teamMembers.length > 0) labels.push('Members');
     if (nodeProfile.leagues.length > 0 && labels.length < 2) labels.push('Leagues');
     if (nodeProfile.topBattles.length > 0) labels.push('Battles');
-    if (labels.length === 0) return 'More Details';
+    if (labels.length === 0) return hasHeroPortrait ? 'Full Profile' : 'More Details';
     if (labels.length === 1) return labels[0];
     if (labels.length === 2) return `${labels[0]} & ${labels[1]}`;
     return `${labels[0]}, ${labels[1]} & ${labels[2]}`;
-  }, [selectedNode, cleanBio, teamMembers.length, nodeProfile.leagues.length, nodeProfile.topBattles.length]);
+  }, [selectedNode, cleanBio, teamMembers.length, nodeProfile.leagues.length, nodeProfile.topBattles.length, hasHeroPortrait]);
 
   const subtitleParts: string[] = [];
   if (selectedNode?.hometown) subtitleParts.push(selectedNode.hometown);
@@ -369,14 +377,491 @@ export function DetailOverlay({
     setIsCameraLocked(true);
   };
 
+  const handleTouchStart = (ev: React.TouchEvent) => {
+    touchStartYRef.current = ev.touches[0]?.clientY ?? null;
+  };
+
+  const handleNodeSheetTouchEnd = (ev: React.TouchEvent) => {
+    const startY = touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (startY === null || !selectedNode) return;
+    const endY = ev.changedTouches[0]?.clientY ?? startY;
+    const deltaY = endY - startY;
+
+    if (deltaY < -36 && isMobileExpandable && !isMobileExpanded) {
+      setExpandedMobileNodeId(selectedNode.id);
+    } else if (deltaY > 40) {
+      if (isMobileExpanded) {
+        setExpandedMobileNodeId(null);
+      } else {
+        handleCloseNode();
+      }
+    }
+  };
+
+  const handleDismissableTouchEnd = (ev: React.TouchEvent, onDismiss: () => void) => {
+    const startY = touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (startY === null) return;
+    const endY = ev.changedTouches[0]?.clientY ?? startY;
+    if (endY - startY > 40) {
+      onDismiss();
+    }
+  };
+
+  // Shared long-form sections (used on Desktop Back Face & Mobile Expanded Sheet)
+  const renderExtendedDetails = (node: GraphNode) => (
+    <div className="flex flex-col gap-3.5">
+      {/* Compact 4-line Bio with inline Read more toggle */}
+      {cleanBio && (
+        <div>
+          <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1">
+            Bio
+          </span>
+          <p
+            className={`text-[11px] leading-relaxed text-neutral-300/90 ${
+              isBioExpanded ? '' : 'line-clamp-4'
+            }`}
+          >
+            {cleanBio}
+          </p>
+          {cleanBio.length > 190 && (
+            <button
+              type="button"
+              onClick={() => setExpandedBioNodeId(isBioExpanded ? null : node.id)}
+              className="mt-1 text-[9px] uppercase tracking-wider font-semibold text-neutral-500 hover:text-neutral-200 transition-colors cursor-pointer"
+            >
+              {isBioExpanded ? 'Show less' : 'Read more'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Flat Inline Leagues List */}
+      {nodeProfile.leagues.length > 0 && (
+        <div className={cleanBio ? 'pt-3 border-t border-neutral-800/70' : ''}>
+          <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1.5">
+            Leagues
+          </span>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {nodeProfile.leagues.map((leagueName) => (
+              <span
+                key={leagueName}
+                className="inline-flex items-center gap-1.5 text-[11px] text-neutral-300"
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: getLeagueColor(leagueName) }}
+                />
+                <span className="truncate max-w-44">{leagueName}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Clickable Teams (Emcee cards) */}
+      {node.group === 'Emcee' && nodeProfile.teams.length > 0 && (
+        <div
+          className={
+            cleanBio || nodeProfile.leagues.length > 0
+              ? 'pt-3 border-t border-neutral-800/70'
+              : ''
+          }
+        >
+          <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1.5">
+            Teams ({nodeProfile.teams.length})
+          </span>
+          <div className="flex flex-col divide-y divide-neutral-800/50">
+            {nodeProfile.teams.map((team) => {
+              const mCount = team.memberIds?.length ?? 2;
+              const color = getTeamNodeColor(mCount);
+              return (
+                <button
+                  key={team.id}
+                  type="button"
+                  onClick={() => onSelectNode(team)}
+                  className="group/team w-full flex items-center justify-between gap-2 py-2 md:py-1.5 text-left text-xs md:text-[11px] text-neutral-300 hover:text-white transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Users
+                      className="w-3 h-3 shrink-0"
+                      style={{ color }}
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{team.name}</span>
+                  </span>
+                  <ArrowUpRight
+                    className="w-3 h-3 text-neutral-600 group-hover/team:text-neutral-300 shrink-0 transition-colors"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Clickable Members (Team cards) */}
+      {node.group === 'Team' && teamMembers.length > 0 && (
+        <div
+          className={
+            cleanBio || nodeProfile.leagues.length > 0
+              ? 'pt-3 border-t border-neutral-800/70'
+              : ''
+          }
+        >
+          <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1.5">
+            Members ({teamMembers.length})
+          </span>
+          <div className="flex flex-wrap gap-x-3 gap-y-2">
+            {teamMembers.map((member) => (
+              <button
+                key={member.id}
+                type="button"
+                onClick={() => onSelectNode(member)}
+                className="text-xs md:text-[11px] text-neutral-300 hover:text-white hover:underline transition-colors cursor-pointer"
+              >
+                {member.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Clickable Top 5 Battles (Flat Hairline-Divided List) */}
+      {nodeProfile.topBattles.length > 0 && (
+        <div
+          className={
+            cleanBio ||
+            nodeProfile.leagues.length > 0 ||
+            nodeProfile.teams.length > 0 ||
+            teamMembers.length > 0
+              ? 'pt-3 border-t border-neutral-800/70'
+              : ''
+          }
+        >
+          <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1">
+            Top Battles
+          </span>
+          <div className="flex flex-col divide-y divide-neutral-800/50">
+            {nodeProfile.topBattles.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  if (item.battleHubNode) {
+                    onSelectNode(item.battleHubNode);
+                  } else {
+                    setSelectedLink(item.link);
+                    setSelectedNodeId(null);
+                  }
+                }}
+                className="group/row w-full flex items-center justify-between gap-2 py-2 md:py-1.5 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-3 text-center text-[10px] font-mono font-bold shrink-0 ${
+                      item.result === 'W'
+                        ? 'text-[#4ade80]'
+                        : item.result === 'L'
+                          ? 'text-[#f87171]'
+                          : 'text-neutral-500'
+                    }`}
+                  >
+                    {item.result ?? '·'}
+                  </span>
+                  <span className="text-xs md:text-[11px] text-neutral-300 group-hover/row:text-white truncate transition-colors">
+                    {item.label}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[10px]">
+                  {item.year && (
+                    <span className="text-neutral-600">&apos;{String(item.year).slice(-2)}</span>
+                  )}
+                  {item.views != null && (
+                    <span className="text-neutral-400 group-hover/row:text-neutral-200 transition-colors">
+                      {formatViews(item.views)}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  // Shared Battle Hub body (used on Desktop card & Mobile bottom sheet)
+  const renderBattleBody = (battleNode: GraphNode) => (
+    <>
+      <div className="px-4 py-3 grid grid-cols-2 gap-y-2.5 gap-x-3 text-xs text-neutral-400">
+        {Array.isArray(battleNode.leagues) && battleNode.leagues.length > 0 && (
+          <div className="col-span-2">
+            <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+              League
+            </span>
+            <span className="text-neutral-200">{battleNode.leagues.join(' × ')}</span>
+          </div>
+        )}
+        {battleNode.event_name && (
+          <div>
+            <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+              Event
+            </span>
+            <span className="text-neutral-200">
+              {battleNode.event_name}{' '}
+              {battleNode.year ? `('${String(battleNode.year).slice(-2)})` : ''}
+            </span>
+          </div>
+        )}
+        {battleNode.match_type && (
+          <div>
+            <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+              Type
+            </span>
+            <span className="text-neutral-200">{formatMatchType(battleNode.match_type)}</span>
+          </div>
+        )}
+        {battleNode.total_views != null && (
+          <div>
+            <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+              Views
+            </span>
+            <span
+              className="text-neutral-200 font-mono tabular-nums"
+              title={battleNode.total_views.toLocaleString()}
+            >
+              {formatViews(battleNode.total_views)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {battleParticipants.length > 0 &&
+        (() => {
+          const winsLink = displayData.links.find(
+            (l) => l.battle_id === battleNode.id && l.type === 'WON'
+          );
+          const winnerId = winsLink
+            ? typeof winsLink.source === 'object'
+              ? winsLink.source.id
+              : winsLink.source
+            : null;
+          return (
+            <div className="px-4 py-3 border-t border-neutral-800/70">
+              <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-2 font-semibold">
+                Participants ({battleParticipants.length})
+              </span>
+              <div className="flex flex-wrap gap-x-3 gap-y-2">
+                {battleParticipants.map((p) => {
+                  const isWinner = p.id === winnerId;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => onSelectNode(p)}
+                      className={`inline-flex items-center gap-1 text-xs md:text-[11px] transition-colors cursor-pointer ${
+                        isWinner
+                          ? 'text-[#4ade80] font-semibold hover:underline'
+                          : 'text-neutral-300 hover:text-white hover:underline'
+                      }`}
+                    >
+                      {isWinner && (
+                        <Trophy className="w-3 h-3 text-[#4ade80] shrink-0" strokeWidth={2} aria-hidden="true" />
+                      )}
+                      <span>{p.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+    </>
+  );
+
+  // Shared Link Details body (used on Desktop card & Mobile bottom sheet)
+  const renderLinkBody = (link: GraphLink) => (
+    <>
+      <div className="px-4 py-3 border-b border-neutral-800/70 flex justify-between items-center text-center gap-1 text-xs">
+        {linkEndpoints.sourceNode ? (
+          <button
+            type="button"
+            onClick={() => onSelectNode(linkEndpoints.sourceNode!)}
+            className={`font-bold flex-1 truncate hover:underline cursor-pointer ${
+              link.type === 'WON' ? 'text-[#4ade80]' : 'text-white'
+            }`}
+            title={linkEndpoints.sourceNode.name}
+          >
+            {renderStyledName(linkEndpoints.sourceNode.name)}
+          </button>
+        ) : (
+          <span
+            className={`font-bold flex-1 truncate ${
+              link.type === 'WON' ? 'text-[#4ade80]' : 'text-white'
+            }`}
+          >
+            {renderStyledName(link.source.name || link.source)}
+          </span>
+        )}
+
+        {renderConnectionBadge(link.type)}
+
+        {linkEndpoints.targetNode ? (
+          <button
+            type="button"
+            onClick={() => onSelectNode(linkEndpoints.targetNode!)}
+            className={`font-bold flex-1 truncate hover:underline cursor-pointer ${
+              link.type === 'DEFEATED' || link.type === 'LOST'
+                ? 'text-[#f87171]'
+                : 'text-white'
+            }`}
+            title={linkEndpoints.targetNode.name}
+          >
+            {renderStyledName(linkEndpoints.targetNode.name)}
+          </button>
+        ) : (
+          <span
+            className={`font-bold flex-1 truncate ${
+              link.type === 'DEFEATED' || link.type === 'LOST'
+                ? 'text-[#f87171]'
+                : 'text-white'
+            }`}
+          >
+            {renderStyledName(link.target.name || link.target)}
+          </span>
+        )}
+      </div>
+
+      {link.type !== 'MEMBER_OF' && (
+        <div className="px-4 py-3 space-y-3 text-xs text-neutral-400">
+          {link.battle_name && (
+            <div>
+              <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+                Battle Name
+              </span>
+              <span className="text-white font-medium">
+                {renderStyledName(link.battle_name)}
+              </span>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-y-2.5 gap-x-3">
+            {Array.isArray(link.leagues) && link.leagues.length > 0 && (
+              <div className="col-span-2">
+                <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+                  League
+                </span>
+                <span className="text-neutral-200">{link.leagues.join(' × ')}</span>
+              </div>
+            )}
+            {link.event_name && (
+              <div>
+                <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+                  Event
+                </span>
+                <span className="text-neutral-200">
+                  {link.event_name}{' '}
+                  {link.year ? `('${String(link.year).slice(-2)})` : ''}
+                </span>
+              </div>
+            )}
+            {link.match_format && (
+              <div>
+                <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+                  Format
+                </span>
+                <span className="text-neutral-200">
+                  {formatMatchFormat(link.match_format)}
+                </span>
+              </div>
+            )}
+            {link.match_type && (
+              <div>
+                <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+                  Type
+                </span>
+                <span className="text-neutral-200">
+                  {formatMatchType(link.match_type)}
+                </span>
+              </div>
+            )}
+            {link.view_count != null && (
+              <div>
+                <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
+                  Views
+                </span>
+                <span
+                  className="text-neutral-200 font-mono tabular-nums"
+                  title={link.view_count.toLocaleString()}
+                >
+                  {formatViews(link.view_count)}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {battleParticipants.length > 0 &&
+            (() => {
+              const winsLink = displayData.links.find(
+                (l) => l.battle_id === link.battle_id && l.type === 'WON'
+              );
+              const winnerId = winsLink
+                ? typeof winsLink.source === 'object'
+                  ? winsLink.source.id
+                  : winsLink.source
+                : link.type === 'DEFEATED'
+                  ? typeof link.source === 'object'
+                    ? link.source.id
+                    : link.source
+                  : null;
+
+              return (
+                <div className="pt-3 border-t border-neutral-800/70">
+                  <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-2 font-semibold">
+                    Participants ({battleParticipants.length})
+                  </span>
+                  <div className="flex flex-wrap gap-x-3 gap-y-2">
+                    {battleParticipants.map((p) => {
+                      const isWinner = p.id === winnerId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => onSelectNode(p)}
+                          className={`inline-flex items-center gap-1 text-xs md:text-[11px] transition-colors cursor-pointer ${
+                            isWinner
+                              ? 'text-[#4ade80] font-semibold hover:underline'
+                              : 'text-neutral-300 hover:text-white hover:underline'
+                          }`}
+                        >
+                          {isWinner && (
+                            <Trophy className="w-3 h-3 text-[#4ade80] shrink-0" strokeWidth={2} aria-hidden="true" />
+                          )}
+                          <span>{p.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <>
-      {/* Node Details Overlay (2-Sided Flip Card for Emcees & Teams; Flat Card for Battle Hubs) */}
+      {/* ==================== DESKTOP NODE DETAILS (md+) ==================== */}
       {selectedNode && !selectedLink && (
-        <div className="pulso-flip-scene absolute top-24 left-6 max-md:top-28 max-md:left-1/2 max-md:-translate-x-1/2 z-[60] w-72 sm:w-[292px] max-w-[calc(100vw-2rem)] pointer-events-none">
+        <div className="hidden md:block pulso-flip-scene absolute top-24 left-6 z-[60] w-[292px] pointer-events-none">
           {selectedNode.group === 'Battle' ? (
-            /* Single-sided flat card for Royal Rumble / 3-Way Battle hubs */
-            <div className="pointer-events-auto max-h-[calc(100dvh-10.5rem)] overflow-y-auto custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl rounded-none">
+            <div className="pointer-events-auto max-h-[calc(100dvh-10.5rem)] overflow-y-auto overscroll-contain custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl rounded-none">
               <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-3 border-b border-neutral-800/70">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-none bg-neutral-900 border border-neutral-800/80 flex items-center justify-center shrink-0 text-[#eab308]">
@@ -401,98 +886,12 @@ export function DetailOverlay({
                   onClose={handleCloseNode}
                 />
               </div>
-
-              <div className="px-4 py-3 grid grid-cols-2 gap-y-2.5 gap-x-3 text-xs text-neutral-400">
-                {Array.isArray(selectedNode.leagues) && selectedNode.leagues.length > 0 && (
-                  <div className="col-span-2">
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      League
-                    </span>
-                    <span className="text-neutral-200">{selectedNode.leagues.join(' × ')}</span>
-                  </div>
-                )}
-                {selectedNode.event_name && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Event
-                    </span>
-                    <span className="text-neutral-200">
-                      {selectedNode.event_name}{' '}
-                      {selectedNode.year ? `('${String(selectedNode.year).slice(-2)})` : ''}
-                    </span>
-                  </div>
-                )}
-                {selectedNode.match_type && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Type
-                    </span>
-                    <span className="text-neutral-200">{formatMatchType(selectedNode.match_type)}</span>
-                  </div>
-                )}
-                {selectedNode.total_views != null && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Views
-                    </span>
-                    <span
-                      className="text-neutral-200 font-mono tabular-nums"
-                      title={selectedNode.total_views.toLocaleString()}
-                    >
-                      {formatViews(selectedNode.total_views)}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {battleParticipants.length > 0 &&
-                (() => {
-                  const winsLink = displayData.links.find(
-                    (l) => l.battle_id === selectedNode.id && l.type === 'WON'
-                  );
-                  const winnerId = winsLink
-                    ? typeof winsLink.source === 'object'
-                      ? winsLink.source.id
-                      : winsLink.source
-                    : null;
-                  return (
-                    <div className="px-4 py-3 border-t border-neutral-800/70">
-                      <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-2 font-semibold">
-                        Participants ({battleParticipants.length})
-                      </span>
-                      <div className="flex flex-wrap gap-x-2.5 gap-y-1.5">
-                        {battleParticipants.map((p) => {
-                          const isWinner = p.id === winnerId;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => onSelectNode(p)}
-                              className={`inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
-                                isWinner
-                                  ? 'text-[#4ade80] font-semibold hover:underline'
-                                  : 'text-neutral-300 hover:text-white hover:underline'
-                              }`}
-                            >
-                              {isWinner && (
-                                <Trophy className="w-3 h-3 text-[#4ade80] shrink-0" strokeWidth={2} aria-hidden="true" />
-                              )}
-                              <span>{p.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
+              {renderBattleBody(selectedNode)}
             </div>
           ) : (
             /* 2-Sided 3D Flip Card for Emcees & Teams */
-            <div
-              data-flipped={isFlipped}
-              className="pulso-flip-card w-full"
-            >
-              {/* ================= FRONT FACE ================= */}
+            <div data-flipped={isFlipped} className="pulso-flip-card w-full">
+              {/* FRONT FACE */}
               <div
                 aria-hidden={isFlipped}
                 className={`pulso-flip-face pulso-flip-front w-full bg-[#0d0d0d] border border-neutral-800 text-neutral-200 shadow-2xl rounded-none ${
@@ -502,7 +901,6 @@ export function DetailOverlay({
                 }`}
               >
                 {hasHeroPortrait ? (
-                  /* Mode A: Full-bleed sharp 0px portrait hero with seamless obsidian fade */
                   <div className="relative w-full h-52 bg-neutral-950 overflow-hidden select-none">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -512,20 +910,14 @@ export function DetailOverlay({
                       onError={() => setFailedAvatarId(selectedNode.id)}
                       className="w-full h-full object-cover object-[50%_20%]"
                     />
-
-                    {/* Soft top scrim for bare floating badge & icons */}
                     <div
                       aria-hidden="true"
                       className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/65 via-black/20 to-transparent pointer-events-none"
                     />
-
-                    {/* Seamless obsidian gradient melting portrait into #0d0d0d body */}
                     <div
                       aria-hidden="true"
                       className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0d0d0d] via-[#0d0d0d]/85 via-35% to-transparent pointer-events-none"
                     />
-
-                    {/* Top bare micro-label + bare subtle Lock / Close icons */}
                     <div className="absolute top-3 left-4 right-3 flex items-center justify-between gap-2">
                       <span className="text-[9px] uppercase tracking-widest font-semibold text-white/80 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
                         {selectedNode.group}
@@ -537,8 +929,6 @@ export function DetailOverlay({
                         overImage
                       />
                     </div>
-
-                    {/* Stage Name + Hometown · Active Years anchored at fade base */}
                     <div className="absolute bottom-0 inset-x-0 px-4 pb-2">
                       <h3 className="font-bold text-lg leading-tight tracking-tight text-white break-words">
                         {renderStyledName(selectedNode.name)}
@@ -554,7 +944,6 @@ export function DetailOverlay({
                     </div>
                   </div>
                 ) : (
-                  /* Mode B: Compact flat header for Emcees without portrait & Teams */
                   <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-3 border-b border-neutral-800/70">
                     <div className="flex items-center gap-3 min-w-0">
                       <div
@@ -567,7 +956,6 @@ export function DetailOverlay({
                           selectedNode.name.charAt(0).toUpperCase()
                         )}
                       </div>
-
                       <div className="min-w-0">
                         <h3 className="font-bold text-[15px] leading-snug text-white break-words">
                           {renderStyledName(selectedNode.name)}
@@ -592,7 +980,6 @@ export function DetailOverlay({
                         )}
                       </div>
                     </div>
-
                     <CardActions
                       isCameraLocked={isCameraLocked}
                       onToggleLock={() => setIsCameraLocked(!isCameraLocked)}
@@ -601,7 +988,6 @@ export function DetailOverlay({
                   </div>
                 )}
 
-                {/* Open Flat Metrics Row (Zero Nested Boxes) */}
                 {(selectedNode.total_views != null || selectedNode.battleCount != null) && (
                   <div className="px-4 py-3 grid grid-cols-2 gap-3">
                     {selectedNode.total_views != null && (
@@ -630,7 +1016,6 @@ export function DetailOverlay({
                   </div>
                 )}
 
-                {/* Open Flat Record Row + Crisp 2px Proportional Ratio Bar (Zero Nested Boxes) */}
                 {activeStats && (
                   <div className="border-t border-neutral-800/70 px-4 pt-3 pb-3.5">
                     <div className="grid grid-cols-4 text-center">
@@ -638,36 +1023,27 @@ export function DetailOverlay({
                         <span className="block text-[#4ade80] text-xs font-bold font-mono tabular-nums">
                           {activeStats.wins}
                         </span>
-                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">
-                          Wins
-                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Wins</span>
                       </div>
                       <div>
                         <span className="block text-[#f87171] text-xs font-bold font-mono tabular-nums">
                           {activeStats.losses}
                         </span>
-                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">
-                          Losses
-                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Losses</span>
                       </div>
                       <div>
                         <span className="block text-neutral-400 text-xs font-bold font-mono tabular-nums">
                           {activeStats.draws}
                         </span>
-                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">
-                          Draws
-                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Draws</span>
                       </div>
                       <div>
                         <span className="block text-neutral-100 text-xs font-bold font-mono tabular-nums">
                           {((activeStats.winRate || 0) * 100).toFixed(0)}%
                         </span>
-                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">
-                          Win Rate
-                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Win Rate</span>
                       </div>
                     </div>
-
                     {activeStats.total > 0 && (
                       <div className="mt-2.5 flex h-[2px] w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
                         {activeStats.wins > 0 && (
@@ -693,7 +1069,6 @@ export function DetailOverlay({
                   </div>
                 )}
 
-                {/* Bottom Hairline Flip Trigger */}
                 {hasBackContent && (
                   <button
                     type="button"
@@ -710,7 +1085,7 @@ export function DetailOverlay({
                 )}
               </div>
 
-              {/* ================= BACK FACE ================= */}
+              {/* BACK FACE */}
               {hasBackContent && (
                 <div
                   aria-hidden={!isFlipped}
@@ -721,7 +1096,6 @@ export function DetailOverlay({
                       : 'absolute inset-0 overflow-hidden pointer-events-none'
                   }`}
                 >
-                  {/* Pinned Back Header */}
                   <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-neutral-800/70 shrink-0">
                     <button
                       type="button"
@@ -743,191 +1117,8 @@ export function DetailOverlay({
                     />
                   </div>
 
-                  {/* Scrollable Flat Details Body (Zero Nested Boxes) */}
-                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 pt-3.5 pb-4 flex flex-col gap-3.5">
-                    {/* Compact 4-line Bio with inline Read more toggle */}
-                    {cleanBio && (
-                      <div>
-                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1">
-                          Bio
-                        </span>
-                        <p
-                          className={`text-[11px] leading-relaxed text-neutral-300/90 ${
-                            isBioExpanded ? '' : 'line-clamp-4'
-                          }`}
-                        >
-                          {cleanBio}
-                        </p>
-                        {cleanBio.length > 190 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedBioNodeId(isBioExpanded ? null : selectedNode.id)
-                            }
-                            className="mt-1 text-[9px] uppercase tracking-wider font-semibold text-neutral-500 hover:text-neutral-200 transition-colors cursor-pointer"
-                          >
-                            {isBioExpanded ? 'Show less' : 'Read more'}
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Flat Inline Leagues List */}
-                    {nodeProfile.leagues.length > 0 && (
-                      <div className={cleanBio ? 'pt-3 border-t border-neutral-800/70' : ''}>
-                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1.5">
-                          Leagues
-                        </span>
-                        <div className="flex flex-wrap gap-x-3 gap-y-1">
-                          {nodeProfile.leagues.map((leagueName) => (
-                            <span
-                              key={leagueName}
-                              className="inline-flex items-center gap-1.5 text-[11px] text-neutral-300"
-                            >
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{ backgroundColor: getLeagueColor(leagueName) }}
-                              />
-                              <span className="truncate max-w-44">{leagueName}</span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Clickable Teams (Emcee cards) */}
-                    {selectedNode.group === 'Emcee' && nodeProfile.teams.length > 0 && (
-                      <div
-                        className={
-                          cleanBio || nodeProfile.leagues.length > 0
-                            ? 'pt-3 border-t border-neutral-800/70'
-                            : ''
-                        }
-                      >
-                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1.5">
-                          Teams ({nodeProfile.teams.length})
-                        </span>
-                        <div className="flex flex-col divide-y divide-neutral-800/50">
-                          {nodeProfile.teams.map((team) => {
-                            const mCount = team.memberIds?.length ?? 2;
-                            const color = getTeamNodeColor(mCount);
-                            return (
-                              <button
-                                key={team.id}
-                                type="button"
-                                onClick={() => onSelectNode(team)}
-                                className="group/team w-full flex items-center justify-between gap-2 py-1.5 text-left text-[11px] text-neutral-300 hover:text-white transition-colors cursor-pointer"
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <Users
-                                    className="w-3 h-3 shrink-0"
-                                    style={{ color }}
-                                    strokeWidth={2}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate">{team.name}</span>
-                                </span>
-                                <ArrowUpRight
-                                  className="w-3 h-3 text-neutral-600 group-hover/team:text-neutral-300 shrink-0 transition-colors"
-                                  strokeWidth={2}
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Clickable Members (Team cards) */}
-                    {selectedNode.group === 'Team' && teamMembers.length > 0 && (
-                      <div
-                        className={
-                          cleanBio || nodeProfile.leagues.length > 0
-                            ? 'pt-3 border-t border-neutral-800/70'
-                            : ''
-                        }
-                      >
-                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1.5">
-                          Members ({teamMembers.length})
-                        </span>
-                        <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                          {teamMembers.map((member) => (
-                            <button
-                              key={member.id}
-                              type="button"
-                              onClick={() => onSelectNode(member)}
-                              className="text-[11px] text-neutral-300 hover:text-white hover:underline transition-colors cursor-pointer"
-                            >
-                              {member.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Clickable Top 5 Battles (Flat Hairline-Divided List) */}
-                    {nodeProfile.topBattles.length > 0 && (
-                      <div
-                        className={
-                          cleanBio ||
-                          nodeProfile.leagues.length > 0 ||
-                          nodeProfile.teams.length > 0 ||
-                          teamMembers.length > 0
-                            ? 'pt-3 border-t border-neutral-800/70'
-                            : ''
-                        }
-                      >
-                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500 font-semibold mb-1">
-                          Top Battles
-                        </span>
-                        <div className="flex flex-col divide-y divide-neutral-800/50">
-                          {nodeProfile.topBattles.map((item) => (
-                            <button
-                              key={item.key}
-                              type="button"
-                              onClick={() => {
-                                if (item.battleHubNode) {
-                                  onSelectNode(item.battleHubNode);
-                                } else {
-                                  setSelectedLink(item.link);
-                                  setSelectedNodeId(null);
-                                }
-                              }}
-                              className="group/row w-full flex items-center justify-between gap-2 py-1.5 text-left transition-colors cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`w-3 text-center text-[10px] font-mono font-bold shrink-0 ${
-                                    item.result === 'W'
-                                      ? 'text-[#4ade80]'
-                                      : item.result === 'L'
-                                        ? 'text-[#f87171]'
-                                        : 'text-neutral-500'
-                                  }`}
-                                >
-                                  {item.result ?? '·'}
-                                </span>
-                                <span className="text-[11px] text-neutral-300 group-hover/row:text-white truncate transition-colors">
-                                  {item.label}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums text-[10px]">
-                                {item.year && (
-                                  <span className="text-neutral-600">&apos;{String(item.year).slice(-2)}</span>
-                                )}
-                                {item.views != null && (
-                                  <span className="text-neutral-400 group-hover/row:text-neutral-200 transition-colors">
-                                    {formatViews(item.views)}
-                                  </span>
-                                )}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 pt-3.5 pb-4">
+                    {renderExtendedDetails(selectedNode)}
                   </div>
                 </div>
               )}
@@ -936,9 +1127,367 @@ export function DetailOverlay({
         </div>
       )}
 
-      {/* Link Details Overlay (Matching Flat Single-Container Aesthetic) */}
+      {/* ==================== MOBILE NODE BOTTOM SHEET (< md) ==================== */}
+      {selectedNode && !selectedLink && (
+        <div
+          onWheel={(ev) => ev.stopPropagation()}
+          className="md:hidden fixed inset-x-0 bottom-0 z-[65] pointer-events-auto bg-[#0d0d0d] border-t border-neutral-800 text-neutral-200 shadow-2xl rounded-none flex flex-col max-h-[78dvh]"
+        >
+          {selectedNode.group === 'Battle' ? (
+            <>
+              <div
+                onTouchStart={handleTouchStart}
+                onTouchEnd={(ev) => handleDismissableTouchEnd(ev, handleCloseNode)}
+                className="shrink-0 border-b border-neutral-800/70"
+              >
+                <div className="flex justify-center pt-2 pb-1" aria-hidden="true">
+                  <div className="w-8 h-0.5 bg-neutral-700" />
+                </div>
+                <div className="flex items-start justify-between gap-2 px-4 pt-1 pb-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-none bg-neutral-900 border border-neutral-800/80 flex items-center justify-center shrink-0 text-[#eab308]">
+                      <Swords className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="font-bold text-sm leading-snug text-white break-words">
+                        {renderStyledName(selectedNode.name)}
+                      </h3>
+                      <span className="block mt-0.5 text-[9px] uppercase tracking-widest text-[#eab308] font-semibold">
+                        {selectedNode.match_format === '3way'
+                          ? '3-Way Battle'
+                          : selectedNode.match_format === 'royal_rumble'
+                            ? 'Royal Rumble'
+                            : 'Battle'}
+                      </span>
+                    </div>
+                  </div>
+                  <CardActions
+                    isCameraLocked={isCameraLocked}
+                    onToggleLock={() => setIsCameraLocked(!isCameraLocked)}
+                    onClose={handleCloseNode}
+                  />
+                </div>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                {renderBattleBody(selectedNode)}
+              </div>
+            </>
+          ) : isMobileExpanded ? (
+            /* Stage 2: Expanded Sheet (Full-Bleed Portrait Hero + Scrollable Stats & Details) */
+            <>
+              {hasHeroPortrait ? (
+                <div
+                  onTouchStart={handleTouchStart}
+                  onTouchEnd={handleNodeSheetTouchEnd}
+                  className="relative w-full h-48 bg-neutral-950 overflow-hidden select-none shrink-0"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={selectedNode.id}
+                    src={selectedNode.avatar_url!}
+                    alt={selectedNode.name}
+                    onError={() => setFailedAvatarId(selectedNode.id)}
+                    className="w-full h-full object-cover object-[50%_20%]"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent pointer-events-none"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0d0d0d] via-[#0d0d0d]/85 via-35% to-transparent pointer-events-none"
+                  />
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedMobileNodeId(null)}
+                      aria-label="Collapse profile sheet"
+                      className="inline-flex items-center gap-1 p-1 text-[10px] uppercase tracking-wider font-semibold text-white/80 hover:text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] cursor-pointer"
+                    >
+                      <ChevronDown className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+                      <span>Collapse</span>
+                    </button>
+                    <CardActions
+                      isCameraLocked={isCameraLocked}
+                      onToggleLock={() => setIsCameraLocked(!isCameraLocked)}
+                      onClose={handleCloseNode}
+                      overImage
+                    />
+                  </div>
+                  <div className="absolute bottom-0 inset-x-0 px-4 pb-2">
+                    <h3 className="font-bold text-lg leading-tight tracking-tight text-white break-words">
+                      {renderStyledName(selectedNode.name)}
+                    </h3>
+                    {subtitleParts.length > 0 && (
+                      <div className="mt-0.5 flex items-center gap-1 text-[11px] text-neutral-400">
+                        {selectedNode.hometown && (
+                          <MapPin className="w-3 h-3 text-neutral-500 shrink-0" strokeWidth={2} aria-hidden="true" />
+                        )}
+                        <span className="truncate">{subtitleParts.join(' · ')}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div
+                  onTouchStart={handleTouchStart}
+                  onTouchEnd={handleNodeSheetTouchEnd}
+                  className="shrink-0 border-b border-neutral-800/70"
+                >
+                  <div className="flex justify-center pt-2 pb-1" aria-hidden="true">
+                    <div className="w-8 h-0.5 bg-neutral-700" />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 px-4 pt-1 pb-3">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedMobileNodeId(null)}
+                      className="flex items-center gap-1.5 min-w-0 text-left text-sm font-bold text-white cursor-pointer"
+                    >
+                      <ChevronDown className="w-4 h-4 text-neutral-400 shrink-0" strokeWidth={2} aria-hidden="true" />
+                      <span className="truncate">{selectedNode.name}</span>
+                    </button>
+                    <CardActions
+                      isCameraLocked={isCameraLocked}
+                      onToggleLock={() => setIsCameraLocked(!isCameraLocked)}
+                      onClose={handleCloseNode}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+                {(selectedNode.total_views != null || selectedNode.battleCount != null) && (
+                  <div className="px-4 py-3 grid grid-cols-2 gap-3">
+                    {selectedNode.total_views != null && (
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500">
+                          Total Views
+                        </span>
+                        <span className="block mt-0.5 text-sm font-semibold font-mono tabular-nums text-neutral-100">
+                          {formatViews(selectedNode.total_views)}
+                        </span>
+                      </div>
+                    )}
+                    {selectedNode.battleCount != null && selectedNode.group !== 'Event' && (
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wider text-neutral-500">
+                          Total Battles
+                        </span>
+                        <span className="block mt-0.5 text-sm font-semibold font-mono tabular-nums text-neutral-100">
+                          {selectedNode.battleCount.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {activeStats && (
+                  <div className="border-t border-neutral-800/70 px-4 pt-3 pb-3.5">
+                    <div className="grid grid-cols-4 text-center">
+                      <div>
+                        <span className="block text-[#4ade80] text-xs font-bold font-mono tabular-nums">
+                          {activeStats.wins}
+                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Wins</span>
+                      </div>
+                      <div>
+                        <span className="block text-[#f87171] text-xs font-bold font-mono tabular-nums">
+                          {activeStats.losses}
+                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Losses</span>
+                      </div>
+                      <div>
+                        <span className="block text-neutral-400 text-xs font-bold font-mono tabular-nums">
+                          {activeStats.draws}
+                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Draws</span>
+                      </div>
+                      <div>
+                        <span className="block text-neutral-100 text-xs font-bold font-mono tabular-nums">
+                          {((activeStats.winRate || 0) * 100).toFixed(0)}%
+                        </span>
+                        <span className="text-[9px] text-neutral-500 uppercase tracking-wider">Win Rate</span>
+                      </div>
+                    </div>
+                    {activeStats.total > 0 && (
+                      <div className="mt-2.5 flex h-[2px] w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
+                        {activeStats.wins > 0 && (
+                          <div
+                            className="h-full bg-[#4ade80]"
+                            style={{ width: `${(activeStats.wins / activeStats.total) * 100}%` }}
+                          />
+                        )}
+                        {activeStats.draws > 0 && (
+                          <div
+                            className="h-full bg-neutral-500"
+                            style={{ width: `${(activeStats.draws / activeStats.total) * 100}%` }}
+                          />
+                        )}
+                        {activeStats.losses > 0 && (
+                          <div
+                            className="h-full bg-[#f87171]"
+                            style={{ width: `${(activeStats.losses / activeStats.total) * 100}%` }}
+                          />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {hasBackContent && (
+                  <div className="border-t border-neutral-800/70 px-4 pt-3.5">
+                    {renderExtendedDetails(selectedNode)}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            /* Stage 1: Compact Peek Bottom Sheet (~155px tall — leaves top ~70% 3D canvas open!) */
+            <div
+              onTouchStart={handleTouchStart}
+              onTouchEnd={handleNodeSheetTouchEnd}
+              className="pb-[env(safe-area-inset-bottom)]"
+            >
+              <div className="flex justify-center pt-2 pb-1" aria-hidden="true">
+                <div className="w-8 h-0.5 bg-neutral-700" />
+              </div>
+
+              <div className="px-4 pt-1 pb-2.5 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  {hasHeroPortrait ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={selectedNode.id}
+                      src={selectedNode.avatar_url!}
+                      alt={selectedNode.name}
+                      onError={() => setFailedAvatarId(selectedNode.id)}
+                      className="w-12 h-12 rounded-none object-cover object-[50%_20%] border border-neutral-800 shrink-0"
+                    />
+                  ) : (
+                    <div
+                      className="w-11 h-11 rounded-none bg-neutral-900 border border-neutral-800/80 flex items-center justify-center text-sm font-bold shrink-0"
+                      style={{ color: teamColor ?? '#a3a3a3' }}
+                    >
+                      {selectedNode.group === 'Team' ? (
+                        <Users className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        selectedNode.name.charAt(0).toUpperCase()
+                      )}
+                    </div>
+                  )}
+
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-[15px] leading-tight text-white truncate">
+                      {renderStyledName(selectedNode.name)}
+                    </h3>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-neutral-400 truncate">
+                      <span
+                        className="uppercase tracking-wider font-semibold text-[9px] shrink-0"
+                        style={{ color: teamColor ?? '#737373' }}
+                      >
+                        {selectedNode.group === 'Team'
+                          ? `Team · ${getTeamTierLabel(teamMemberCount)}`
+                          : selectedNode.group}
+                      </span>
+                      {subtitleParts.length > 0 && (
+                        <span className="truncate text-neutral-500">
+                          &middot; {subtitleParts.join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <CardActions
+                  isCameraLocked={isCameraLocked}
+                  onToggleLock={() => setIsCameraLocked(!isCameraLocked)}
+                  onClose={handleCloseNode}
+                />
+              </div>
+
+              {/* Compact Scannable Inline Metrics + 2px W/D/L Bar */}
+              <div className="px-4 pb-3">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-neutral-400">
+                  <div className="flex items-center gap-2.5">
+                    {selectedNode.total_views != null && (
+                      <span>
+                        <strong className="text-neutral-100 font-semibold">
+                          {formatViews(selectedNode.total_views)}
+                        </strong>{' '}
+                        <span className="text-[9px] uppercase text-neutral-500 font-sans">views</span>
+                      </span>
+                    )}
+                    {selectedNode.battleCount != null && selectedNode.group !== 'Event' && (
+                      <span>
+                        <strong className="text-neutral-100 font-semibold">
+                          {selectedNode.battleCount.toLocaleString()}
+                        </strong>{' '}
+                        <span className="text-[9px] uppercase text-neutral-500 font-sans">battles</span>
+                      </span>
+                    )}
+                  </div>
+                  {activeStats && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span>
+                        <span className="text-[#4ade80] font-semibold">{activeStats.wins}</span>
+                        <span className="text-neutral-600">-</span>
+                        <span className="text-[#f87171] font-semibold">{activeStats.losses}</span>
+                        {activeStats.draws > 0 && (
+                          <>
+                            <span className="text-neutral-600">-</span>
+                            <span className="text-neutral-400">{activeStats.draws}</span>
+                          </>
+                        )}
+                      </span>
+                      <span className="text-neutral-200 font-semibold">
+                        {((activeStats.winRate || 0) * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {activeStats && activeStats.total > 0 && (
+                  <div className="mt-2 flex h-[2px] w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
+                    {activeStats.wins > 0 && (
+                      <div
+                        className="h-full bg-[#4ade80]"
+                        style={{ width: `${(activeStats.wins / activeStats.total) * 100}%` }}
+                      />
+                    )}
+                    {activeStats.draws > 0 && (
+                      <div
+                        className="h-full bg-neutral-500"
+                        style={{ width: `${(activeStats.draws / activeStats.total) * 100}%` }}
+                      />
+                    )}
+                    {activeStats.losses > 0 && (
+                      <div
+                        className="h-full bg-[#f87171]"
+                        style={{ width: `${(activeStats.losses / activeStats.total) * 100}%` }}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {isMobileExpandable && (
+                <button
+                  type="button"
+                  onClick={() => setExpandedMobileNodeId(selectedNode.id)}
+                  className="w-full border-t border-neutral-800/70 px-4 py-2.5 flex items-center justify-between text-[10px] uppercase tracking-wider font-semibold text-neutral-400 active:bg-neutral-900 hover:text-white transition-colors cursor-pointer"
+                >
+                  <span>{backTriggerLabel}</span>
+                  <ChevronUp className="w-3.5 h-3.5 text-neutral-500" strokeWidth={2} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== DESKTOP LINK DETAILS (md+) ==================== */}
       {selectedLink && (
-        <div className="absolute top-24 left-6 max-md:top-28 max-md:left-1/2 max-md:-translate-x-1/2 z-[60] w-72 sm:w-[292px] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-10.5rem)] overflow-y-auto custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl pointer-events-auto rounded-none">
+        <div className="hidden md:block absolute top-24 left-6 z-[60] w-[292px] max-h-[calc(100dvh-10.5rem)] overflow-y-auto overscroll-contain custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl pointer-events-auto rounded-none">
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-neutral-800/70">
             <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
               Connection Details
@@ -952,172 +1501,41 @@ export function DetailOverlay({
               <X className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
+          {renderLinkBody(selectedLink)}
+        </div>
+      )}
 
-          {/* Flat Matchup Header (Zero Nested Box) */}
-          <div className="px-4 py-3 border-b border-neutral-800/70 flex justify-between items-center text-center gap-1 text-xs">
-            {linkEndpoints.sourceNode ? (
-              <button
-                type="button"
-                onClick={() => onSelectNode(linkEndpoints.sourceNode!)}
-                className={`font-bold flex-1 truncate hover:underline cursor-pointer ${
-                  selectedLink.type === 'WON' ? 'text-[#4ade80]' : 'text-white'
-                }`}
-                title={linkEndpoints.sourceNode.name}
-              >
-                {renderStyledName(linkEndpoints.sourceNode.name)}
-              </button>
-            ) : (
-              <span
-                className={`font-bold flex-1 truncate ${
-                  selectedLink.type === 'WON' ? 'text-[#4ade80]' : 'text-white'
-                }`}
-              >
-                {renderStyledName(selectedLink.source.name || selectedLink.source)}
-              </span>
-            )}
-
-            {renderConnectionBadge(selectedLink.type)}
-
-            {linkEndpoints.targetNode ? (
-              <button
-                type="button"
-                onClick={() => onSelectNode(linkEndpoints.targetNode!)}
-                className={`font-bold flex-1 truncate hover:underline cursor-pointer ${
-                  selectedLink.type === 'DEFEATED' || selectedLink.type === 'LOST'
-                    ? 'text-[#f87171]'
-                    : 'text-white'
-                }`}
-                title={linkEndpoints.targetNode.name}
-              >
-                {renderStyledName(linkEndpoints.targetNode.name)}
-              </button>
-            ) : (
-              <span
-                className={`font-bold flex-1 truncate ${
-                  selectedLink.type === 'DEFEATED' || selectedLink.type === 'LOST'
-                    ? 'text-[#f87171]'
-                    : 'text-white'
-                }`}
-              >
-                {renderStyledName(selectedLink.target.name || selectedLink.target)}
-              </span>
-            )}
-          </div>
-
-          {selectedLink.type !== 'MEMBER_OF' && (
-            <div className="px-4 py-3 space-y-3 text-xs text-neutral-400">
-              {selectedLink.battle_name && (
-                <div>
-                  <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                    Battle Name
-                  </span>
-                  <span className="text-white font-medium">
-                    {renderStyledName(selectedLink.battle_name)}
-                  </span>
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-y-2.5 gap-x-3">
-                {Array.isArray(selectedLink.leagues) && selectedLink.leagues.length > 0 && (
-                  <div className="col-span-2">
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      League
-                    </span>
-                    <span className="text-neutral-200">{selectedLink.leagues.join(' × ')}</span>
-                  </div>
-                )}
-                {selectedLink.event_name && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Event
-                    </span>
-                    <span className="text-neutral-200">
-                      {selectedLink.event_name}{' '}
-                      {selectedLink.year ? `('${String(selectedLink.year).slice(-2)})` : ''}
-                    </span>
-                  </div>
-                )}
-                {selectedLink.match_format && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Format
-                    </span>
-                    <span className="text-neutral-200">
-                      {formatMatchFormat(selectedLink.match_format)}
-                    </span>
-                  </div>
-                )}
-                {selectedLink.match_type && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Type
-                    </span>
-                    <span className="text-neutral-200">
-                      {formatMatchType(selectedLink.match_type)}
-                    </span>
-                  </div>
-                )}
-                {selectedLink.view_count != null && (
-                  <div>
-                    <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-0.5">
-                      Views
-                    </span>
-                    <span
-                      className="text-neutral-200 font-mono tabular-nums"
-                      title={selectedLink.view_count.toLocaleString()}
-                    >
-                      {formatViews(selectedLink.view_count)}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {battleParticipants.length > 0 &&
-                (() => {
-                  const winsLink = displayData.links.find(
-                    (l) => l.battle_id === selectedLink.battle_id && l.type === 'WON'
-                  );
-                  const winnerId = winsLink
-                    ? typeof winsLink.source === 'object'
-                      ? winsLink.source.id
-                      : winsLink.source
-                    : selectedLink.type === 'DEFEATED'
-                      ? typeof selectedLink.source === 'object'
-                        ? selectedLink.source.id
-                        : selectedLink.source
-                      : null;
-
-                  return (
-                    <div className="pt-3 border-t border-neutral-800/70">
-                      <span className="block text-[9px] uppercase tracking-wider text-neutral-500 mb-2 font-semibold">
-                        Participants ({battleParticipants.length})
-                      </span>
-                      <div className="flex flex-wrap gap-x-2.5 gap-y-1.5">
-                        {battleParticipants.map((p) => {
-                          const isWinner = p.id === winnerId;
-                          return (
-                            <button
-                              key={p.id}
-                              type="button"
-                              onClick={() => onSelectNode(p)}
-                              className={`inline-flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
-                                isWinner
-                                  ? 'text-[#4ade80] font-semibold hover:underline'
-                                  : 'text-neutral-300 hover:text-white hover:underline'
-                              }`}
-                            >
-                              {isWinner && (
-                                <Trophy className="w-3 h-3 text-[#4ade80] shrink-0" strokeWidth={2} aria-hidden="true" />
-                              )}
-                              <span>{p.name}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })()}
+      {/* ==================== MOBILE LINK BOTTOM SHEET (< md) ==================== */}
+      {selectedLink && (
+        <div
+          onWheel={(ev) => ev.stopPropagation()}
+          className="md:hidden fixed inset-x-0 bottom-0 z-[65] pointer-events-auto bg-[#0d0d0d] border-t border-neutral-800 text-neutral-200 shadow-2xl rounded-none flex flex-col max-h-[65dvh]"
+        >
+          <div
+            onTouchStart={handleTouchStart}
+            onTouchEnd={(ev) => handleDismissableTouchEnd(ev, () => setSelectedLink(null))}
+            className="shrink-0 border-b border-neutral-800/70"
+          >
+            <div className="flex justify-center pt-2 pb-1" aria-hidden="true">
+              <div className="w-8 h-0.5 bg-neutral-700" />
             </div>
-          )}
+            <div className="flex items-center justify-between gap-2 px-4 pt-1 pb-2.5">
+              <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
+                Connection Details
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedLink(null)}
+                className="p-1.5 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+                aria-label="Close connection details"
+              >
+                <X className="w-4 h-4" strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {renderLinkBody(selectedLink)}
+          </div>
         </div>
       )}
     </>
