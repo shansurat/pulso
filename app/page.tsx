@@ -14,13 +14,6 @@ export default async function VisualizationAdminPage() {
 
   return (
     <div className="w-full h-[100dvh] bg-black text-white relative overflow-hidden">
-
-      <div className="absolute top-0 left-0 w-full p-6 flex justify-between items-start z-10 pointer-events-none">
-        <div className="pointer-events-auto opacity-60 hover:opacity-100 transition-opacity duration-300 select-none">
-          <h1 className="text-lg font-bold text-[#EFEFEF] tracking-widest uppercase mb-1">pulso</h1>
-        </div>
-      </div>
-
       {/* <div className="absolute bottom-6 right-6 z-[60] pointer-events-auto flex items-center gap-2">
 
         <Link href="/admin" className="text-sm text-[#A3A3A3] hover:text-[#EFEFEF] transition-all bg-transparent md:px-3 md:py-2 md:rounded-md max-md:w-10 max-md:h-10 max-md:rounded-md max-md:bg-[#121212]/30 max-md:backdrop-blur-md max-md:border max-md:border-white/5 flex items-center justify-center opacity-60 hover:opacity-100">

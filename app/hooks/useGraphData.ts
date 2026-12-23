@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { UNASSIGNED_LEAGUE } from '../utils/leagues';
+import { formatMatchFormat } from '../utils/helpers';
 
 export interface GraphNode {
   id: string;
@@ -439,8 +440,34 @@ export function useGraphData({
   }, [displayData]);
 
   const filteredEmceesList = useMemo(() => {
-    let emcees = displayData.nodes.filter(n => n.group === 'Emcee' || n.group === 'Team');
-    emcees = [...emcees].sort((a, b) => {
+    const query = searchQuery.trim().toLowerCase();
+    let searchable = displayData.nodes.filter(
+      n => n.group === 'Emcee' || n.group === 'Team' || n.group === 'Battle'
+    );
+
+    if (query) {
+      searchable = searchable.filter(n => {
+        if (n.name.toLowerCase().includes(query)) return true;
+        if (n.group === 'Battle') {
+          if (n.event_name && n.event_name.toLowerCase().includes(query)) return true;
+          const fmtLabel = formatMatchFormat(n.match_format).toLowerCase();
+          if (fmtLabel && fmtLabel.includes(query)) return true;
+        }
+        return false;
+      });
+    }
+
+    const groupOrder: Record<string, number> = { Emcee: 0, Team: 1, Battle: 2 };
+
+    return [...searchable].sort((a, b) => {
+      if (query) {
+        const aStarts = a.name.toLowerCase().startsWith(query) ? 0 : 1;
+        const bStarts = b.name.toLowerCase().startsWith(query) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        const aGroup = groupOrder[a.group ?? ''] ?? 3;
+        const bGroup = groupOrder[b.group ?? ''] ?? 3;
+        if (aGroup !== bGroup) return aGroup - bGroup;
+      }
       if (sortBy === 'name') return a.name.localeCompare(b.name);
       if (sortBy === 'winRate') return (nodeStats[b.id]?.winRate ?? 0) - (nodeStats[a.id]?.winRate ?? 0);
       if (sortBy === 'views') return (b.total_views ?? 0) - (a.total_views ?? 0);
@@ -448,10 +475,32 @@ export function useGraphData({
       if (sortBy === 'losses') return (nodeStats[b.id]?.losses ?? 0) - (nodeStats[a.id]?.losses ?? 0);
       return 0;
     });
-
-    if (searchQuery) emcees = emcees.filter(n => n.name.toLowerCase().includes(searchQuery.toLowerCase()));
-    return emcees;
   }, [displayData.nodes, searchQuery, sortBy, nodeStats]);
+
+  const visibleStats = useMemo(() => {
+    let emceeCount = 0;
+    let teamCount = 0;
+    let battleHubCount = 0;
+    displayData.nodes.forEach(n => {
+      if (n.group === 'Emcee') emceeCount++;
+      else if (n.group === 'Team') teamCount++;
+      else if (n.group === 'Battle') battleHubCount++;
+    });
+
+    const uniqueBattleKeys = new Set<string>();
+    displayData.links.forEach((link, idx) => {
+      if (link.type === 'MEMBER_OF') return;
+      uniqueBattleKeys.add(link.battle_id || `link_${idx}`);
+    });
+
+    return {
+      emceeCount,
+      teamCount,
+      battleHubCount,
+      nodeCount: emceeCount + teamCount,
+      battleCount: uniqueBattleKeys.size,
+    };
+  }, [displayData]);
 
   const selectedNode = useMemo(() => {
     if (!selectedNodeId) return null;
@@ -565,6 +614,7 @@ export function useGraphData({
     displayData,
     nodeStats,
     filteredEmceesList,
+    visibleStats,
     selectedNode,
     battleParticipants,
     highlightNodes,

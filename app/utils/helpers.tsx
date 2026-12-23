@@ -7,6 +7,44 @@ export const formatViews = (views: number | null | undefined) => {
   return views.toLocaleString();
 };
 
+export const MATCH_FORMAT_LABELS: Record<string, string> = {
+  '1v1': '1v1',
+  '2v2': '2v2',
+  '3v3': '3v3',
+  '5v5': '5v5',
+  '3way': '3-Way',
+  royal_rumble: 'Royal Rumble',
+  handicap: 'Handicap',
+};
+
+export const ALL_MATCH_FORMATS = Object.keys(MATCH_FORMAT_LABELS);
+
+export const MATCH_TYPE_LABELS: Record<string, string> = {
+  regular: 'Regular Battle',
+  tournament: 'Tournament',
+  non_tournament_judged: 'Judged',
+  promo: 'Promo',
+  tryout: 'Tryout',
+  other: 'Other',
+};
+
+export const formatMatchFormat = (format: string | null | undefined): string => {
+  if (!format) return '';
+  return MATCH_FORMAT_LABELS[format] ?? format.replaceAll('_', ' ');
+};
+
+export const formatMatchType = (type: string | null | undefined): string => {
+  if (!type) return '';
+  return MATCH_TYPE_LABELS[type] ?? type.replaceAll('_', ' ');
+};
+
+export const getTeamTierLabel = (memberCount: number): string => {
+  if (memberCount === 2) return 'Duo';
+  if (memberCount === 3) return 'Trio';
+  if (memberCount >= 4) return 'Squad';
+  return 'Team';
+};
+
 export const formatSeparators = (text: string) => {
   if (!text) return '';
   // First replace " & " with " / "
