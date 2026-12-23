@@ -32,7 +32,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [selectedLink, setSelectedLink] = useState<any | null>(null);
-  const [isCameraLocked, setIsCameraLocked] = useState(false);
+  const [isCameraLocked, setIsCameraLocked] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'name' | 'winRate' | 'views' | 'wins' | 'losses'>('name');
   const [sizeBasis, setSizeBasis] = useState<'battles' | 'views'>('battles');
@@ -55,7 +55,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   // Synchronize state and filter modifications with graph node selections
   useEffect(() => {
     setHoveredNodeId(null);
-    setIsCameraLocked(false);
+    setIsCameraLocked(true);
     setSearchQuery('');
     setSelectedNodeId(null);
     setSelectedLink(null);
@@ -147,9 +147,11 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     setSearchQuery('');
     if (selectedNodeId === node.id) {
       setSelectedNodeId(null);
+      setIsCameraLocked(true);
     } else {
       setSelectedNodeId(node.id);
       setSelectedLink(null);
+      setIsCameraLocked(true);
       if (fgRef.current && node.x !== undefined && node.y !== undefined && node.z !== undefined) {
         // Find all neighbor nodes
         const directNeighbors = new Set<string>();
@@ -207,58 +209,41 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
           .map(id => displayData.nodes.find(n => n.id === id))
           .filter(Boolean) as any[];
 
-        const allNodes = [node, ...neighbors];
-        
-        let minX = Infinity, maxX = -Infinity;
-        let minY = Infinity, maxY = -Infinity;
-        let minZ = Infinity, maxZ = -Infinity;
-
-        allNodes.forEach(n => {
-          if (n.x !== undefined && n.y !== undefined && n.z !== undefined) {
-            if (n.x < minX) minX = n.x;
-            if (n.x > maxX) maxX = n.x;
-            if (n.y < minY) minY = n.y;
-            if (n.y > maxY) maxY = n.y;
-            if (n.z < minZ) minZ = n.z;
-            if (n.z > maxZ) maxZ = n.z;
-          }
-        });
-
-        const centerX = (minX + maxX) / 2;
-        const centerY = (minY + maxY) / 2;
-        const centerZ = (minZ + maxZ) / 2;
+        const targetX = node.x;
+        const targetY = node.y;
+        const targetZ = node.z;
 
         let maxDistSq = 0;
-        allNodes.forEach(n => {
+        neighbors.forEach(n => {
           if (n.x !== undefined && n.y !== undefined && n.z !== undefined) {
-            const dx = n.x - centerX;
-            const dy = n.y - centerY;
-            const dz = n.z - centerZ;
+            const dx = n.x - targetX;
+            const dy = n.y - targetY;
+            const dz = n.z - targetZ;
             const distSq = dx * dx + dy * dy + dz * dz;
             if (distSq > maxDistSq) maxDistSq = distSq;
           }
         });
 
         const radius = Math.sqrt(maxDistSq);
-        const distance = Math.max(250, radius * 2.2);
+        const distance = Math.max(250, radius * 1.9);
 
-        // Vector from origin to center of cluster
-        const len = Math.hypot(centerX, centerY, centerZ);
+        // Vector from origin to selected node so camera approaches from the outside
+        const len = Math.hypot(targetX, targetY, targetZ);
         let dx = 0, dy = 0, dz = 1;
         if (len > 0) {
-          dx = centerX / len;
-          dy = centerY / len;
-          dz = centerZ / len;
+          dx = targetX / len;
+          dy = targetY / len;
+          dz = targetZ / len;
         }
 
-        const camX = centerX + dx * distance;
-        const camY = centerY + dy * distance;
-        const camZ = centerZ + dz * distance;
+        const camX = targetX + dx * distance;
+        const camY = targetY + dy * distance;
+        const camZ = targetZ + dz * distance;
 
         markCameraTransition(1580);
         fgRef.current.cameraPosition(
-          { x: camX, y: camY, z: camZ }, 
-          { x: centerX, y: centerY, z: centerZ }, 
+          { x: camX, y: camY, z: camZ },
+          { x: targetX, y: targetY, z: targetZ },
           1500
         );
       }

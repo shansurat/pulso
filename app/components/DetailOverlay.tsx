@@ -81,7 +81,7 @@ export function DetailOverlay({
             </button>
             <button
               type="button"
-              onClick={() => { setSelectedNodeId(null); setIsCameraLocked(false); }}
+              onClick={() => { setSelectedNodeId(null); setIsCameraLocked(true); }}
               className="text-neutral-500 hover:text-white transition-colors cursor-pointer"
               aria-label="Close node details"
             >

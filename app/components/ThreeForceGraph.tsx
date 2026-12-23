@@ -67,6 +67,7 @@ const PARALLAX_YAW_QUAT = new THREE.Quaternion();
 const PARALLAX_PITCH_QUAT = new THREE.Quaternion();
 const ORBIT_AXIS = new THREE.Vector3();
 const ORBIT_QUAT = new THREE.Quaternion();
+const LOCK_WORLD_POS = new THREE.Vector3();
 const PARALLAX_BASE_MAX_ANGLE = 0.14; // ~±8.0° across viewport (pronounced 3D depth parallax)
 const IDLE_ORBIT_DELAY_MS = 1200;
 const IDLE_ORBIT_RAD_PER_SEC = 0.12; // ~6.9°/s gentle continuous orbit
@@ -440,17 +441,31 @@ function ThreeForceGraphComponent({
       const isLocked = Boolean(state.isCameraLocked && state.selectedNodeId);
 
       if (controls) {
+        // Keep orbit pivot locked onto the selected node once camera fly-in finishes
+        if (isLocked && !isTransitioning) {
+          const selectedObj = nodeGroupsRef.current.find(obj => obj.userData?.node?.id === state.selectedNodeId);
+          if (selectedObj && selectedObj.parent) {
+            selectedObj.getWorldPosition(LOCK_WORLD_POS);
+            if (controls.target.distanceToSquared(LOCK_WORLD_POS) > 1e-4) {
+              controls.target.lerp(LOCK_WORLD_POS, 0.15);
+              camera.lookAt(controls.target);
+              camera.updateMatrixWorld();
+              needsNextFrame = true;
+            }
+          }
+        }
+
         // NOTE: react-force-graph-3d defaults to Three.js TrackballControls (which has no built-in
         // `.autoRotate` property and does not lock `camera.up` to world Y). Drive both Idle Orbit
         // and 3D Cursor Parallax directly via camera-local quaternions so they work at any 360° angle.
         // Do NOT gate on `isHoveringTarget` so parked pointers (or nodes/links sweeping behind a
-        // motionless cursor) never stall Idle Orbit.
+        // motionless cursor) never stall Idle Orbit. Also applies while a node is selected (orbiting
+        // smoothly around the locked node).
         const shouldAutoRotate = Boolean(
           !reducedMotionRef.current &&
           state.ambientDrift &&
           !isDraggingRef.current &&
           !isTransitioning &&
-          !state.selectedNodeId &&
           !state.selectedLink &&
           now - lastInteractionAtRef.current > IDLE_ORBIT_DELAY_MS
         );
@@ -532,19 +547,6 @@ function ThreeForceGraphComponent({
             cur.pitch = nextPitch;
             needsNextFrame = true;
           }
-        }
-      }
-
-      if (isLocked && controls) {
-        // Find the selected node object to get its exact world position
-        const selectedObj = nodeGroupsRef.current.find(obj => obj.userData?.node?.id === state.selectedNodeId);
-        if (selectedObj && selectedObj.parent) {
-          const worldPos = new THREE.Vector3();
-          selectedObj.getWorldPosition(worldPos);
-          // Lerp the target for a smooth tracking effect if it's moving fast
-          controls.target.lerp(worldPos, 0.1);
-          controls.update();
-          needsNextFrame = true;
         }
       }
 
