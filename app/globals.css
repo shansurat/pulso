@@ -104,3 +104,37 @@ input[type="range"].pulso-range:focus-visible {
   outline: 1px solid #737373;
   outline-offset: 4px;
 }
+
+/* 3D Flip Card utilities for DetailOverlay */
+.pulso-flip-scene {
+  perspective: 1200px;
+}
+
+.pulso-flip-card {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pulso-flip-card[data-flipped="true"] {
+  transform: rotateY(180deg);
+}
+
+.pulso-flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.pulso-flip-front {
+  transform: translateZ(1px);
+}
+
+.pulso-flip-back {
+  transform: rotateY(180deg) translateZ(1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulso-flip-card {
+    transition: none;
+  }
+}

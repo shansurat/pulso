@@ -1,8 +1,9 @@
 import { redis } from '@/lib/redis';
 
-export const GRAPH_CACHE_KEY = 'pulso:graph_data_v3';
-export const GRAPH_SNAPSHOT_KEY = 'pulso:graph_data_v3:snapshot';
-export const GRAPH_META_KEY = 'pulso:graph_data_v3:meta';
+export const GRAPH_CACHE_KEY = 'pulso:graph_data_v4';
+export const GRAPH_SNAPSHOT_KEY = 'pulso:graph_data_v4:snapshot';
+export const GRAPH_META_KEY = 'pulso:graph_data_v4:meta';
+const LEGACY_SNAPSHOT_KEY = 'pulso:graph_data_v3:snapshot';
 export const KEEPALIVE_REDIS_KEY = 'pulso:last_keepalive';
 export const GRAPH_FRESH_TTL_SECONDS = 6 * 60 * 60;
 
@@ -54,7 +55,9 @@ export async function readSnapshotGraphCache(): Promise<CachedGraphPayload | nul
   if (!redis) return null;
   try {
     const snapshot = await redis.get<CachedGraphPayload>(GRAPH_SNAPSHOT_KEY);
-    return isValidGraphPayload(snapshot) ? snapshot : null;
+    if (isValidGraphPayload(snapshot)) return snapshot;
+    const legacySnapshot = await redis.get<CachedGraphPayload>(LEGACY_SNAPSHOT_KEY);
+    return isValidGraphPayload(legacySnapshot) ? legacySnapshot : null;
   } catch (error: unknown) {
     console.warn('Redis snapshot read failed:', error instanceof Error ? error.message : error);
     return null;

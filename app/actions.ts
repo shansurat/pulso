@@ -63,6 +63,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
              n.hometown AS hometown,
              n.total_views AS total_views,
              n.avatar_url AS avatar_url,
+             n.bio_markdown AS bio,
              battleCount
     `);
 
@@ -114,6 +115,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
         hometown: rec.get('hometown') || null,
         total_views: rawViews != null ? (rawViews.toNumber ? rawViews.toNumber() : Number(rawViews)) : null,
         avatar_url: rec.get('avatar_url') || null,
+        bio: rec.get('bio') || null,
         val
       };
     });

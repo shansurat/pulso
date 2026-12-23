@@ -45,6 +45,20 @@ export const getTeamTierLabel = (memberCount: number): string => {
   return 'Team';
 };
 
+export const stripMarkdown = (text: string | null | undefined): string => {
+  if (!text) return '';
+  return text
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/(`{1,3})([^`]+)\1/g, '$2')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 export const formatSeparators = (text: string) => {
   if (!text) return '';
   // First replace " & " with " / "

@@ -10,6 +10,7 @@ export interface GraphNode {
   hometown?: string | null;
   total_views?: number | null;
   avatar_url?: string | null;
+  bio?: string | null;
   x?: number;
   y?: number;
   z?: number;
