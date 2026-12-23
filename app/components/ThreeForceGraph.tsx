@@ -360,13 +360,20 @@ function ThreeForceGraphComponent({
     onSceneReadyRef.current = onSceneReady;
   }, [onSceneReady]);
 
+  const hoverSettersRef = useRef({ setHoveredNodeId, setHoveredLink });
+  useEffect(() => {
+    hoverSettersRef.current = { setHoveredNodeId, setHoveredLink };
+  }, [setHoveredNodeId, setHoveredLink]);
+
   // Camera movement, parallax, and idle-orbit tracking refs
   const hasNotifiedReadyRef = useRef(false);
   const isDraggingRef = useRef(false);
+  const isIdleOrbitingRef = useRef(false);
   const finePointerRef = useRef(false);
   const reducedMotionRef = useRef(false);
   const lastInteractionAtRef = useRef(0);
   const lastOrbitFrameAtRef = useRef(0);
+  const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null);
   const pointerNormRef = useRef({ x: 0, y: 0 });
   const parallaxAnchorRef = useRef({ nx: 0, ny: 0 });
   const parallaxCurrentRef = useRef({ yaw: 0, pitch: 0 });
@@ -436,18 +443,23 @@ function ThreeForceGraphComponent({
         // NOTE: react-force-graph-3d defaults to Three.js TrackballControls (which has no built-in
         // `.autoRotate` property and does not lock `camera.up` to world Y). Drive both Idle Orbit
         // and 3D Cursor Parallax directly via camera-local quaternions so they work at any 360° angle.
+        // Do NOT gate on `isHoveringTarget` so parked pointers (or nodes/links sweeping behind a
+        // motionless cursor) never stall Idle Orbit.
         const shouldAutoRotate = Boolean(
           !reducedMotionRef.current &&
           state.ambientDrift &&
           !isDraggingRef.current &&
           !isTransitioning &&
-          !isHoveringTarget &&
           !state.selectedNodeId &&
           !state.selectedLink &&
           now - lastInteractionAtRef.current > IDLE_ORBIT_DELAY_MS
         );
+        isIdleOrbitingRef.current = shouldAutoRotate;
 
         if (shouldAutoRotate) {
+          if (state.hoveredNodeId) hoverSettersRef.current.setHoveredNodeId(null);
+          if (state.hoveredLink) hoverSettersRef.current.setHoveredLink(null);
+
           const dt =
             lastOrbitFrameAtRef.current > 0
               ? Math.min(0.05, (now - lastOrbitFrameAtRef.current) / 1000)
@@ -1006,7 +1018,7 @@ function ThreeForceGraphComponent({
         const hoveredMesh = hoveredGroup?.getObjectByName('node-mesh') as THREE.Mesh | undefined;
         const hoveredData = hoveredGroup?.userData?.node;
 
-        if (!hoveredGroup || !hoveredMesh || !hoveredData) {
+        if (isIdleOrbitingRef.current || !hoveredGroup || !hoveredMesh || !hoveredData) {
           if (lastTip.visible) {
             tooltipEl.style.opacity = '0';
             lastTip.visible = false;
@@ -1135,7 +1147,16 @@ function ThreeForceGraphComponent({
     lastInteractionAtRef.current = performance.now();
 
     const handlePointerMove = (ev: PointerEvent) => {
+      const prev = lastPointerClientRef.current;
+      if (prev) {
+        const dx = ev.clientX - prev.x;
+        const dy = ev.clientY - prev.y;
+        // Ignore synthetic 0-1px pointermove events triggered by DOM/tooltip changes
+        if (dx * dx + dy * dy < 4) return;
+      }
+      lastPointerClientRef.current = { x: ev.clientX, y: ev.clientY };
       lastInteractionAtRef.current = performance.now();
+      isIdleOrbitingRef.current = false;
       const w = window.innerWidth || 1;
       const h = window.innerHeight || 1;
       pointerNormRef.current.x = (ev.clientX / w) * 2 - 1;
@@ -1145,9 +1166,17 @@ function ThreeForceGraphComponent({
       }
     };
 
+    const handleWheel = () => {
+      lastInteractionAtRef.current = performance.now();
+      isIdleOrbitingRef.current = false;
+      lastOrbitFrameAtRef.current = 0;
+    };
+
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('wheel', handleWheel, { passive: true });
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('wheel', handleWheel);
     };
   }, [triggerUpdate]);
 
@@ -1172,12 +1201,14 @@ function ThreeForceGraphComponent({
 
     const handleStart = () => {
       isDraggingRef.current = true;
+      isIdleOrbitingRef.current = false;
       lastInteractionAtRef.current = performance.now();
       lastOrbitFrameAtRef.current = 0;
     };
 
     const handleEnd = () => {
       isDraggingRef.current = false;
+      isIdleOrbitingRef.current = false;
       lastInteractionAtRef.current = performance.now();
       lastOrbitFrameAtRef.current = 0;
       parallaxAnchorRef.current.nx = pointerNormRef.current.x;
@@ -1525,11 +1556,14 @@ function ThreeForceGraphComponent({
 
         nodeLabel={() => ''}
         linkLabel={(link: any) => {
+          if (isIdleOrbitingRef.current) return '';
           if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) return '';
           return handleLinkLabel(link);
         }}
 
         onNodeClick={(node: any) => {
+          isIdleOrbitingRef.current = false;
+          lastInteractionAtRef.current = performance.now();
           if ((selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) {
             // Do nothing, entirely non-interactive
             return;
@@ -1537,6 +1571,10 @@ function ThreeForceGraphComponent({
           handleSearchSelect(node);
         }}
         onNodeHover={(node: any) => {
+          if (isIdleOrbitingRef.current) {
+            if (node) setHoveredNodeId(null);
+            return;
+          }
           if (node && (selectedNodeId || selectedLink) && !highlightNodes.has(node.id) && selectedNodeId !== node.id) {
             setHoveredNodeId(null);
             return;
@@ -1544,6 +1582,10 @@ function ThreeForceGraphComponent({
           setHoveredNodeId(node ? node.id : null);
         }}
         onLinkHover={(link: any) => {
+          if (isIdleOrbitingRef.current) {
+            if (link) setHoveredLink(null);
+            return;
+          }
           if (link && (selectedNodeId || selectedLink) && !highlightLinks.has(link)) {
             setHoveredLink(null);
             return;
@@ -1555,6 +1597,8 @@ function ThreeForceGraphComponent({
           setSelectedLink(null);
         }}
         onLinkClick={(link: any) => {
+          isIdleOrbitingRef.current = false;
+          lastInteractionAtRef.current = performance.now();
           if ((selectedNodeId || selectedLink) && !highlightLinks.has(link)) {
             // Do nothing, entirely non-interactive
             return;
