@@ -22,32 +22,54 @@ import {
 } from '@/lib/neo4j-sync';
 import { fetchGraphDataForVisualization } from '@/lib/graph-data';
 
-export async function getNeo4jStats() {
+export interface Neo4jStatsData {
+  nodes: Array<{ label: string | null; count: number }>;
+  relationships: Array<{ type: string; count: number }>;
+}
+
+export interface SyncLogRow {
+  id: string;
+  operation_type: string;
+  table_name: string;
+  status: string;
+  record_id?: string | null;
+  created_at: string;
+  error_message?: string | null;
+}
+
+export async function getNeo4jStats(): Promise<
+  { success: true; data: Neo4jStatsData } | { success: false; error: string }
+> {
   await requireAdminUser();
 
   const session = getNeo4jSession('READ');
   try {
-    const nodeRes = await session.run(`
-      MATCH (n)
-      WHERE NOT n:KeepAlive
-      RETURN labels(n)[0] AS label, count(n) AS count
-    `);
-    const relRes = await session.run(`
-      MATCH ()-[r]->()
-      RETURN type(r) AS type, count(r) AS count
-    `);
+    const data = await session.executeRead(async (tx) => {
+      const [nodeRes, relRes] = await Promise.all([
+        tx.run(`
+          MATCH (n)
+          WHERE NOT n:KeepAlive
+          RETURN labels(n)[0] AS label, count(n) AS count
+        `),
+        tx.run(`
+          MATCH ()-[r]->()
+          RETURN type(r) AS type, count(r) AS count
+        `),
+      ]);
 
-    const nodes = nodeRes.records.map((rec) => ({
-      label: rec.get('label'),
-      count: toJsNumberOrZero(rec.get('count')),
-    }));
+      return {
+        nodes: nodeRes.records.map((rec) => ({
+          label: (rec.get('label') as string | null) ?? null,
+          count: toJsNumberOrZero(rec.get('count')),
+        })),
+        relationships: relRes.records.map((rec) => ({
+          type: rec.get('type') as string,
+          count: toJsNumberOrZero(rec.get('count')),
+        })),
+      };
+    });
 
-    const relationships = relRes.records.map((rec) => ({
-      type: rec.get('type'),
-      count: toJsNumberOrZero(rec.get('count')),
-    }));
-
-    return { success: true, data: { nodes, relationships } };
+    return { success: true, data };
   } catch (error) {
     console.error('Error fetching Neo4j stats:', error);
     return { success: false, error: 'Failed to fetch Neo4j statistics' };
@@ -56,7 +78,9 @@ export async function getNeo4jStats() {
   }
 }
 
-export async function getSyncLogs() {
+export async function getSyncLogs(): Promise<
+  { success: true; data: SyncLogRow[] } | { success: false; error: string }
+> {
   await requireAdminUser();
 
   try {
@@ -69,7 +93,7 @@ export async function getSyncLogs() {
 
     if (error) throw error;
 
-    return { success: true, data };
+    return { success: true, data: (data ?? []) as SyncLogRow[] };
   } catch (error: unknown) {
     console.error('Error fetching sync logs:', error);
     return {
