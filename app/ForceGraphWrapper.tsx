@@ -142,6 +142,78 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     links: [],
   });
   const pendingLeagueReframeRef = useRef<boolean>(false);
+  const cameraUpResetRafRef = useRef<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (cameraUpResetRafRef.current) {
+        window.cancelAnimationFrame(cameraUpResetRafRef.current);
+        cameraUpResetRafRef.current = 0;
+      }
+    };
+  }, []);
+
+  // Smoothly roll TrackballControls' camera.up back to world-up (0, 1, 0) in sync with cameraPosition
+  const animateCameraUpToWorldUp = useCallback((durationMs: number) => {
+    if (cameraUpResetRafRef.current) {
+      window.cancelAnimationFrame(cameraUpResetRafRef.current);
+      cameraUpResetRafRef.current = 0;
+    }
+
+    const camera = fgRef.current?.camera?.();
+    if (!camera?.up) return;
+
+    if (durationMs <= 0) {
+      camera.up.set(0, 1, 0);
+      return;
+    }
+
+    let startX = camera.up.x;
+    const startY = camera.up.y;
+    const startZ = camera.up.z;
+
+    // Already upright — skip rAF work
+    if (Math.hypot(startX, startY - 1, startZ) < 1e-4) {
+      camera.up.set(0, 1, 0);
+      return;
+    }
+
+    // Avoid zero-vector singularity if camera was flipped straight upside-down (0, -1, 0)
+    if (startY < -0.999 && Math.hypot(startX, startZ) < 0.001) {
+      startX = 0.001;
+    }
+
+    const startTime = performance.now();
+    const step = () => {
+      const now = performance.now();
+      // Abort immediately if user drag/scroll cancelled the active transition
+      if (now >= transitionUntilRef.current) {
+        cameraUpResetRafRef.current = 0;
+        return;
+      }
+
+      const rawT = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - (1 - rawT) * (1 - rawT); // Matches three-render-objects Quadratic.Out
+
+      const nextX = startX + (0 - startX) * eased;
+      const nextY = startY + (1 - startY) * eased;
+      const nextZ = startZ + (0 - startZ) * eased;
+      const len = Math.hypot(nextX, nextY, nextZ);
+
+      if (len > 1e-5) {
+        camera.up.set(nextX / len, nextY / len, nextZ / len);
+      }
+
+      if (rawT < 1) {
+        cameraUpResetRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        camera.up.set(0, 1, 0);
+        cameraUpResetRafRef.current = 0;
+      }
+    };
+
+    cameraUpResetRafRef.current = window.requestAnimationFrame(step);
+  }, []);
 
   // Frame camera smoothly onto the main connected cluster core
   const frameMainCluster = useCallback(
@@ -182,13 +254,16 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
       });
 
       markCameraTransition(durationMs + 80);
+      if (useInitialAngle) {
+        animateCameraUpToWorldUp(durationMs);
+      }
       if (target) {
         fgRef.current.cameraPosition(target.position, target.lookAt, durationMs);
       } else {
         fgRef.current.zoomToFit(durationMs, isMobile ? 36 : 140);
       }
     },
-    [markCameraTransition]
+    [markCameraTransition, animateCameraUpToWorldUp]
   );
 
   // Reframe camera onto the active league's main cluster once physics settles
@@ -282,7 +357,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     }
   }, [frameMainCluster]);
 
-  // Re-center camera on the main cluster core & clear active selection
+  // Reset camera to the default position, angle, and upright orientation centered on the main cluster
   const handleFitView = useCallback(() => {
     setSelectedNodeId(null);
     setSelectedLink(null);
@@ -293,7 +368,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const duration = reducedMotion ? 0 : 700;
-      frameMainCluster(duration, false);
+      frameMainCluster(duration, true);
     }
   }, [frameMainCluster, closeTransientSheets]);
 
@@ -534,8 +609,8 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         <button
           type="button"
           onClick={handleFitView}
-          title="Center on main cluster"
-          aria-label="Center on main cluster"
+          title="Reset camera to default main cluster view"
+          aria-label="Reset camera to default main cluster view"
           className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-md:w-9 max-md:h-9 max-md:p-0 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:border-neutral-700 shadow-2xl rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500"
         >
           <Scan className="w-3.5 h-3.5 max-md:w-4 max-md:h-4 shrink-0" strokeWidth={2} aria-hidden="true" />

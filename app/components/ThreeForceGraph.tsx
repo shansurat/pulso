@@ -533,8 +533,16 @@ function ThreeForceGraphComponent({
           let targetYaw = cur.yaw;
           let targetPitch = cur.pitch;
 
-          if (isDraggingRef.current || isTransitioning || isHoveringTarget || isLocked) {
-            // Freeze parallax while aiming/clicking/dragging/flying & slide anchor so unfreezing never jumps
+          if (isTransitioning) {
+            // Zero residual parallax across camera transitions / Fit View so parallax resumes symmetrically
+            cur.yaw = 0;
+            cur.pitch = 0;
+            targetYaw = 0;
+            targetPitch = 0;
+            anchor.nx = ptr.x;
+            anchor.ny = ptr.y;
+          } else if (isDraggingRef.current || isHoveringTarget || isLocked) {
+            // Freeze parallax while aiming/clicking/dragging & slide anchor so unfreezing never jumps
             if (maxAngle > 0) {
               anchor.nx = ptr.x - cur.yaw / maxAngle;
               anchor.ny = ptr.y - cur.pitch / maxAngle;
