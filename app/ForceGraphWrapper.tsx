@@ -1,16 +1,13 @@
 'use client';
 
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { useRef, useState, useCallback } from 'react';
 import { Scan, TriangleExclamationPoint } from 'lucide-react';
 import { useGraphData } from './hooks/useGraphData';
-import { GraphData, GraphNode } from './types/graph';
-import { collectNodeNeighborhood } from './utils/graph';
 import { useGraphConfig } from './hooks/useGraphConfig';
-import { ALL_MATCH_FORMATS } from './utils/helpers';
-import {
-  INITIAL_CLUSTER_CAMERA_DIR,
-  computeClusterCameraTarget,
-} from './utils/clusterFraming';
+import { useGraphFilters } from './hooks/useGraphFilters';
+import { useGraphCamera } from './hooks/useGraphCamera';
+import { useElementSize } from './hooks/useElementSize';
+import type { GraphData, GraphLink, GraphNode } from './types/graph';
 import { ConstellationLoader } from './components/ConstellationLoader';
 import { ControlDock, DockTab } from './components/ControlDock';
 import { DetailOverlay } from './components/DetailOverlay';
@@ -19,21 +16,11 @@ import { SearchBar } from './components/SearchBar';
 import { ThreeForceGraph } from './components/ThreeForceGraph';
 
 export default function GraphClient({ graphData }: { graphData: GraphData }) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const fgRef = useRef<any>(null);
-  const hasInitiallyZoomed = useRef<boolean>(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const hasMountedLeagueFilter = useRef<boolean>(false);
+  const dimensions = useElementSize(containerRef);
 
-  const [dimensions, setDimensions] = useState({ width: 800, height: 600 });
-  const [selectedLeagues, setSelectedLeagues] = useState<string[] | null>(null);
-  const [selectedFormats, setSelectedFormats] = useState<string[]>([...ALL_MATCH_FORMATS]);
-  const [selectedYear, setSelectedYear] = useState<string>('All');
-  const [selectedMatchType, setSelectedMatchType] = useState<string>('All');
-  const [officialOnly, setOfficialOnly] = useState<boolean>(false);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [selectedLink, setSelectedLink] = useState<any | null>(null);
+  const [selectedLink, setSelectedLink] = useState<GraphLink | null>(null);
   const [isCameraLocked, setIsCameraLocked] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSceneReady, setIsSceneReady] = useState<boolean>(false);
@@ -42,11 +29,6 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [activeDockTab, setActiveDockTab] = useState<DockTab | null>(null);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState<boolean>(false);
   const [isMobileLegendOpen, setIsMobileLegendOpen] = useState<boolean>(false);
-
-  const transitionUntilRef = useRef<number>(0);
-  const markCameraTransition = useCallback((durationMs: number) => {
-    transitionUntilRef.current = performance.now() + durationMs;
-  }, []);
 
   const { config, updateConfig, resetConfig, isModified } = useGraphConfig();
 
@@ -70,6 +52,10 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     setIsMobileSearchOpen(true);
   }, []);
 
+  const handleCloseMobileSearch = useCallback(() => {
+    setIsMobileSearchOpen(false);
+  }, []);
+
   const handleMobileLegendOpenChange = useCallback((open: boolean) => {
     setIsMobileLegendOpen(open);
     if (open) {
@@ -85,207 +71,8 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     setSearchQuery('');
   }, []);
 
-  const handleSetSelectedLeagues = useCallback(
-    (leagues: string[] | null) => {
-      clearSelection();
-      setSelectedLeagues(leagues);
-    },
-    [clearSelection]
-  );
+  const { filters, actions: filterActions } = useGraphFilters(clearSelection);
 
-  const handleSetSelectedFormats = useCallback(
-    (formats: string[]) => {
-      clearSelection();
-      setSelectedFormats(formats);
-    },
-    [clearSelection]
-  );
-
-  const handleSetSelectedYear = useCallback(
-    (year: string) => {
-      clearSelection();
-      setSelectedYear(year);
-    },
-    [clearSelection]
-  );
-
-  const handleSetSelectedMatchType = useCallback(
-    (type: string) => {
-      clearSelection();
-      setSelectedMatchType(type);
-    },
-    [clearSelection]
-  );
-
-  const handleSetOfficialOnly = useCallback(
-    (official: boolean) => {
-      clearSelection();
-      setOfficialOnly(official);
-    },
-    [clearSelection]
-  );
-
-  const handleResetFilters = useCallback(() => {
-    clearSelection();
-    setSelectedLeagues(null);
-    setSelectedFormats([...ALL_MATCH_FORMATS]);
-    setSelectedYear('All');
-    setSelectedMatchType('All');
-    setOfficialOnly(false);
-  }, [clearSelection]);
-
-  const displayDataRef = useRef<{ nodes: GraphNode[]; links: GraphData['links'] }>({
-    nodes: [],
-    links: [],
-  });
-  const pendingLeagueReframeRef = useRef<boolean>(false);
-  const cameraUpResetRafRef = useRef<number>(0);
-
-  useEffect(() => {
-    return () => {
-      if (cameraUpResetRafRef.current) {
-        window.cancelAnimationFrame(cameraUpResetRafRef.current);
-        cameraUpResetRafRef.current = 0;
-      }
-    };
-  }, []);
-
-  // Smoothly roll TrackballControls' camera.up back to world-up (0, 1, 0) in sync with cameraPosition
-  const animateCameraUpToWorldUp = useCallback((durationMs: number) => {
-    if (cameraUpResetRafRef.current) {
-      window.cancelAnimationFrame(cameraUpResetRafRef.current);
-      cameraUpResetRafRef.current = 0;
-    }
-
-    const camera = fgRef.current?.camera?.();
-    if (!camera?.up) return;
-
-    if (durationMs <= 0) {
-      camera.up.set(0, 1, 0);
-      return;
-    }
-
-    let startX = camera.up.x;
-    const startY = camera.up.y;
-    const startZ = camera.up.z;
-
-    // Already upright — skip rAF work
-    if (Math.hypot(startX, startY - 1, startZ) < 1e-4) {
-      camera.up.set(0, 1, 0);
-      return;
-    }
-
-    // Avoid zero-vector singularity if camera was flipped straight upside-down (0, -1, 0)
-    if (startY < -0.999 && Math.hypot(startX, startZ) < 0.001) {
-      startX = 0.001;
-    }
-
-    const startTime = performance.now();
-    const step = () => {
-      const now = performance.now();
-      // Abort immediately if user drag/scroll cancelled the active transition
-      if (now >= transitionUntilRef.current) {
-        cameraUpResetRafRef.current = 0;
-        return;
-      }
-
-      const rawT = Math.min(1, (now - startTime) / durationMs);
-      const eased = 1 - (1 - rawT) * (1 - rawT); // Matches three-render-objects Quadratic.Out
-
-      const nextX = startX + (0 - startX) * eased;
-      const nextY = startY + (1 - startY) * eased;
-      const nextZ = startZ + (0 - startZ) * eased;
-      const len = Math.hypot(nextX, nextY, nextZ);
-
-      if (len > 1e-5) {
-        camera.up.set(nextX / len, nextY / len, nextZ / len);
-      }
-
-      if (rawT < 1) {
-        cameraUpResetRafRef.current = window.requestAnimationFrame(step);
-      } else {
-        camera.up.set(0, 1, 0);
-        cameraUpResetRafRef.current = 0;
-      }
-    };
-
-    cameraUpResetRafRef.current = window.requestAnimationFrame(step);
-  }, []);
-
-  // Frame camera smoothly onto the main connected cluster core
-  const frameMainCluster = useCallback(
-    (durationMs: number, useInitialAngle = false) => {
-      if (!fgRef.current) return;
-
-      const el = containerRef.current;
-      const w = el?.clientWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1024);
-      const h = el?.clientHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 768);
-      const isMobile = w < 768;
-
-      const camera = fgRef.current.camera?.();
-      const controls = fgRef.current.controls?.();
-      const fovDeg = typeof camera?.fov === 'number' ? camera.fov : 60;
-      const aspect =
-        typeof camera?.aspect === 'number' && camera.aspect > 0 ? camera.aspect : w / Math.max(1, h);
-
-      let preferredDir = INITIAL_CLUSTER_CAMERA_DIR;
-      if (!useInitialAngle && camera?.position) {
-        const tx = controls?.target?.x ?? 0;
-        const ty = controls?.target?.y ?? 0;
-        const tz = controls?.target?.z ?? 0;
-        const dx = camera.position.x - tx;
-        const dy = camera.position.y - ty;
-        const dz = camera.position.z - tz;
-        if (Math.hypot(dx, dy, dz) > 1e-3) {
-          preferredDir = { x: dx, y: dy, z: dz };
-        }
-      }
-
-      const { nodes, links } = displayDataRef.current;
-      const target = computeClusterCameraTarget(nodes, links, {
-        mode: 'core',
-        aspect,
-        fovDeg,
-        isMobile,
-        preferredDir,
-      });
-
-      markCameraTransition(durationMs + 80);
-      if (useInitialAngle) {
-        animateCameraUpToWorldUp(durationMs);
-      }
-      if (target) {
-        fgRef.current.cameraPosition(target.position, target.lookAt, durationMs);
-      } else {
-        fgRef.current.zoomToFit(durationMs, isMobile ? 36 : 140);
-      }
-    },
-    [markCameraTransition, animateCameraUpToWorldUp]
-  );
-
-  // Reframe camera onto the active league's main cluster once physics settles
-  const handleEngineSettled = useCallback(() => {
-    if (!pendingLeagueReframeRef.current) return;
-    pendingLeagueReframeRef.current = false;
-    frameMainCluster(600, false);
-  }, [frameMainCluster]);
-
-  useEffect(() => {
-    if (!hasMountedLeagueFilter.current) {
-      hasMountedLeagueFilter.current = true;
-      return;
-    }
-    pendingLeagueReframeRef.current = true;
-    const fallbackTimer = setTimeout(() => {
-      if (pendingLeagueReframeRef.current) {
-        pendingLeagueReframeRef.current = false;
-        frameMainCluster(600, false);
-      }
-    }, 350);
-    return () => clearTimeout(fallbackTimer);
-  }, [selectedLeagues, frameMainCluster]);
-
-  // Compute graph data
   const {
     availableLeagues,
     availableYears,
@@ -301,87 +88,51 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     highlightLinks,
   } = useGraphData({
     graphData,
-    selectedLeagues,
-    selectedFormats,
-    selectedYear,
-    selectedMatchType,
-    officialOnly,
+    selectedLeagues: filters.selectedLeagues,
+    selectedFormats: filters.selectedFormats,
+    selectedYear: filters.selectedYear,
+    selectedMatchType: filters.selectedMatchType,
+    officialOnly: filters.officialOnly,
     searchQuery,
     sortBy: 'name',
     selectedNodeId,
     selectedLink,
   });
 
-  useEffect(() => {
-    displayDataRef.current = displayData;
-  }, [displayData]);
+  const markSceneReady = useCallback(() => setIsSceneReady(true), []);
 
-  // Track exact container size via ResizeObserver (handles mobile address-bar collapse & orientation flips)
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+  const {
+    fgRef,
+    transitionUntilRef,
+    handleSceneReady,
+    handleEngineSettled,
+    fitView,
+    focusNode,
+  } = useGraphCamera({
+    containerRef,
+    displayData,
+    selectedLeagues: filters.selectedLeagues,
+    onSceneReadyState: markSceneReady,
+  });
 
-    const updateDimensions = () => {
-      const nextW = el.clientWidth || 800;
-      const nextH = el.clientHeight || 600;
-      setDimensions((prev) =>
-        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
-      );
-    };
-
-    updateDimensions();
-
-    if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(updateDimensions);
-      observer.observe(el);
-      return () => observer.disconnect();
-    }
-
-    window.addEventListener('resize', updateDimensions);
-    return () => window.removeEventListener('resize', updateDimensions);
-  }, []);
-
-  // Smoothly reveal veil and glide camera straight down the optical axis into the settled main cluster
-  const handleSceneReady = useCallback(() => {
-    setIsSceneReady(true);
-    if (!hasInitiallyZoomed.current && fgRef.current) {
-      hasInitiallyZoomed.current = true;
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reducedMotion) {
-        frameMainCluster(1100, true);
-      }
-    }
-  }, [frameMainCluster]);
-
-  // Reset camera to the default position, angle, and upright orientation centered on the main cluster
   const handleFitView = useCallback(() => {
     setSelectedNodeId(null);
     setSelectedLink(null);
     setIsCameraLocked(true);
     closeTransientSheets();
-    if (fgRef.current) {
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const duration = reducedMotion ? 0 : 700;
-      frameMainCluster(duration, true);
-    }
-  }, [frameMainCluster, closeTransientSheets]);
+    fitView();
+  }, [fitView, closeTransientSheets]);
 
-  // Select a link (ensuring mobile sheets close cleanly)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handleSetSelectedLink = useCallback((link: any | null) => {
-    setSelectedLink(link);
-    if (link) {
-      setActiveDockTab(null);
-      setIsMobileSearchOpen(false);
-      setIsMobileLegendOpen(false);
-    }
-  }, []);
+  const handleSetSelectedLink = useCallback(
+    (link: GraphLink | null) => {
+      setSelectedLink(link);
+      if (link) {
+        closeTransientSheets();
+      }
+    },
+    [closeTransientSheets]
+  );
 
-  // Focus and zoom in on selected node and its neighbors
   const handleSearchSelect = useCallback(
     (node: GraphNode) => {
       setSearchQuery('');
@@ -394,57 +145,10 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         setSelectedNodeId(node.id);
         setSelectedLink(null);
         setIsCameraLocked(true);
-        if (fgRef.current && node.x !== undefined && node.y !== undefined && node.z !== undefined) {
-          const { neighborIds } = collectNodeNeighborhood(node.id, nodeById, displayData.links);
-
-          const targetX = node.x;
-          const targetY = node.y;
-          const targetZ = node.z;
-
-          let maxDistSq = 0;
-          neighborIds.forEach((id) => {
-            const n = nodeById.get(id);
-            if (n && n.x !== undefined && n.y !== undefined && n.z !== undefined) {
-              const dx = n.x - targetX;
-              const dy = n.y - targetY;
-              const dz = n.z - targetZ;
-              const distSq = dx * dx + dy * dy + dz * dz;
-              if (distSq > maxDistSq) maxDistSq = distSq;
-            }
-          });
-
-          const isCompactViewport = (containerRef.current?.clientWidth ?? 1024) < 768;
-          const radius = Math.sqrt(maxDistSq);
-          const distance = Math.max(
-            isCompactViewport ? 210 : 250,
-            radius * (isCompactViewport ? 1.75 : 1.9)
-          );
-
-          // Vector from origin to selected node so camera approaches from the outside
-          const len = Math.hypot(targetX, targetY, targetZ);
-          let dx = 0,
-            dy = 0,
-            dz = 1;
-          if (len > 0) {
-            dx = targetX / len;
-            dy = targetY / len;
-            dz = targetZ / len;
-          }
-
-          const camX = targetX + dx * distance;
-          const camY = targetY + dy * distance;
-          const camZ = targetZ + dz * distance;
-
-          markCameraTransition(1580);
-          fgRef.current.cameraPosition(
-            { x: camX, y: camY, z: camZ },
-            { x: targetX, y: targetY, z: targetZ },
-            1500
-          );
-        }
+        focusNode(node, nodeById, displayData.links);
       }
     },
-    [selectedNodeId, displayData.links, nodeById, markCameraTransition, closeTransientSheets]
+    [selectedNodeId, nodeById, displayData.links, focusNode, closeTransientSheets]
   );
 
   const hasActiveDetailSheet = Boolean(selectedNode || selectedLink);
@@ -491,7 +195,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         results={filteredEmceesList}
         onSelect={handleSearchSelect}
         isMobileOpen={isMobileSearchOpen}
-        onCloseMobile={() => setIsMobileSearchOpen(false)}
+        onCloseMobile={handleCloseMobileSearch}
       />
 
       {/* Top-Right Unified Collapsible Control Dock (Desktop Dropdown + Mobile Bottom Sheet) */}
@@ -499,20 +203,11 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         activeTab={activeDockTab}
         onChangeTab={handleChangeDockTab}
         onOpenMobileSearch={handleOpenMobileSearch}
-        selectedLeagues={selectedLeagues}
-        setSelectedLeagues={handleSetSelectedLeagues}
+        filters={filters}
+        filterActions={filterActions}
         availableLeagues={availableLeagues}
-        selectedFormats={selectedFormats}
-        setSelectedFormats={handleSetSelectedFormats}
-        selectedYear={selectedYear}
-        setSelectedYear={handleSetSelectedYear}
-        selectedMatchType={selectedMatchType}
-        setSelectedMatchType={handleSetSelectedMatchType}
         availableYears={availableYears}
         availableMatchTypes={availableMatchTypes}
-        officialOnly={officialOnly}
-        setOfficialOnly={handleSetOfficialOnly}
-        onResetFilters={handleResetFilters}
         config={config}
         isConfigModified={isModified}
         onUpdateConfig={updateConfig}
@@ -529,14 +224,15 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         nodeStats={nodeStats}
         battleParticipants={battleParticipants}
         displayData={displayData}
+        nodeById={nodeById}
         isCameraLocked={isCameraLocked}
         setIsCameraLocked={setIsCameraLocked}
       />
 
       {/* Bottom-Left Collapsible Map Legend (Desktop Panel + Mobile Bottom Tray) */}
       <Legend
-        selectedFormats={selectedFormats}
-        selectedLeagues={selectedLeagues}
+        selectedFormats={filters.selectedFormats}
+        selectedLeagues={filters.selectedLeagues}
         availableLeagues={availableLeagues}
         colorMode={config.colorMode}
         linkColorMode={config.linkColorMode}

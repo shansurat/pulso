@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useId, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
+import { useDismissableOverlay } from '../../hooks/useDismissableOverlay';
 
 interface ToggleSwitchProps {
   label: string;
@@ -112,6 +113,84 @@ export function SegmentedGrid<T extends string>({
   );
 }
 
+interface SliderPreset {
+  readonly label: string;
+  readonly value: number;
+}
+
+interface PresetSliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  formattedValue: React.ReactNode;
+  onChange: (next: number) => void;
+  presets?: readonly SliderPreset[];
+  className?: string;
+}
+
+export function PresetSlider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  formattedValue,
+  onChange,
+  presets,
+  className = '',
+}: PresetSliderProps) {
+  const inputId = useId();
+
+  return (
+    <div className={`flex flex-col gap-2 md:gap-1.5 ${className}`}>
+      <div className="flex items-center justify-between">
+        <label
+          htmlFor={inputId}
+          className="text-[9px] uppercase tracking-wider text-neutral-500 font-semibold"
+        >
+          {label}
+        </label>
+        <span className="text-[11px] font-mono tabular-nums text-neutral-200">
+          {formattedValue}
+        </span>
+      </div>
+      <input
+        id={inputId}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="pulso-range"
+      />
+      {presets && presets.length > 0 && (
+        <div className="grid grid-cols-3 gap-1 bg-neutral-950 p-1 border border-neutral-800">
+          {presets.map((preset) => {
+            const isActive = Math.abs(value - preset.value) < 0.05;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => onChange(preset.value)}
+                className={`text-[10px] uppercase tracking-wider font-semibold py-1.5 md:py-1 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-neutral-800 text-white'
+                    : 'text-neutral-500 hover:text-neutral-300'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface CustomSelectOption {
   value: string;
   label: string;
@@ -128,26 +207,15 @@ export function CustomSelect({ label, value, options, onChange }: CustomSelectPr
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handlePointerDown = (ev: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && !ev.defaultPrevented) {
-        ev.preventDefault();
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen]);
+  const handleClose = useCallback(() => setIsOpen(false), []);
+
+  useDismissableOverlay({
+    isOpen,
+    onDismiss: handleClose,
+    containerRef,
+    dismissOnEscape: true,
+    dismissOnOutsideClick: true,
+  });
 
   const activeOption = options.find((o) => o.value === value);
 

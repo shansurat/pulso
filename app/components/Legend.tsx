@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useCallback } from "react";
 import { Info, X } from "lucide-react";
 import { getLeagueColor } from "../utils/leagues";
-import { TEAM_NODE_COLORS } from "../utils/graphPalette";
-import { LeagueOption } from "../types/graph";
-import { LinkColorMode, NodeColorMode } from "../hooks/useGraphConfig";
+import { LINK_PALETTE, TEAM_NODE_COLORS } from "../utils/graphPalette";
+import { useDismissableOverlay } from "../hooks/useDismissableOverlay";
+import type { LeagueOption } from "../types/graph";
+import type { LinkColorMode, NodeColorMode } from "../hooks/useGraphConfig";
+import { MobileBottomSheet, SheetDragHandle } from "./ui/MobileBottomSheet";
 
 interface LegendProps {
   selectedFormats: string[];
@@ -18,7 +20,16 @@ interface LegendProps {
   hideMobileTrigger?: boolean;
 }
 
-export function Legend({
+function LegendLineItem({ color, label }: { color: string; label: string }) {
+  return (
+    <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
+      <div className="w-3 h-0.5 shrink-0" style={{ backgroundColor: color }} />
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function LegendComponent({
   selectedFormats,
   selectedLeagues,
   availableLeagues,
@@ -33,18 +44,16 @@ export function Legend({
       ? availableLeagues
       : availableLeagues.filter((l) => selectedLeagues.includes(l.name));
 
-  // Dismiss mobile legend tray on Escape
-  useEffect(() => {
-    if (!isMobileOpen) return;
-    const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape" && !ev.defaultPrevented) {
-        ev.preventDefault();
-        onMobileOpenChange(false);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isMobileOpen, onMobileOpenChange]);
+  const handleCloseMobile = useCallback(
+    () => onMobileOpenChange(false),
+    [onMobileOpenChange]
+  );
+
+  useDismissableOverlay({
+    isOpen: isMobileOpen,
+    onDismiss: handleCloseMobile,
+    dismissOnEscape: true,
+  });
 
   const colorScaleMeta =
     colorMode === "winRate"
@@ -170,82 +179,40 @@ export function Legend({
 
       {linkColorMode === "relation" && (
         <>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#0ea5e9] shrink-0" />
-            <span>Member Of Team</span>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#4ade80] shrink-0" />
-            <span>Won (Selected)</span>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#f87171] shrink-0" />
-            <span>Lost (Selected)</span>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#eab308] shrink-0" />
-            <span>Tournament / Judged</span>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#ec4899] shrink-0" />
-            <span>Promo</span>
-          </div>
+          <LegendLineItem color={LINK_PALETTE.memberOf} label="Member Of Team" />
+          <LegendLineItem color={LINK_PALETTE.won} label="Won (Selected)" />
+          <LegendLineItem color={LINK_PALETTE.lost} label="Lost (Selected)" />
+          <LegendLineItem color={LINK_PALETTE.judged} label="Tournament / Judged" />
+          <LegendLineItem color={LINK_PALETTE.promo} label="Promo" />
         </>
       )}
 
       {linkColorMode === "battle_type" && (
         <>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#eab308] shrink-0" />
-            <span>Tournament / Judged</span>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#ec4899] shrink-0" />
-            <span>Promo</span>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#3b82f6] shrink-0" />
-            <span>Tryout</span>
-          </div>
+          <LegendLineItem color={LINK_PALETTE.judged} label="Tournament / Judged" />
+          <LegendLineItem color={LINK_PALETTE.promo} label="Promo" />
+          <LegendLineItem color={LINK_PALETTE.tryout} label="Tryout" />
         </>
       )}
 
       {linkColorMode === "format" && (
         <>
-          <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-            <div className="w-3 h-0.5 bg-[#6b7280] shrink-0" />
-            <span>1v1</span>
-          </div>
+          <LegendLineItem color={LINK_PALETTE.neutral} label="1v1" />
           {selectedFormats.includes("2v2") && (
-            <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-              <div className="w-3 h-0.5 bg-[#a855f7] shrink-0" />
-              <span>2v2</span>
-            </div>
+            <LegendLineItem color={LINK_PALETTE.format2v2} label="2v2" />
           )}
           {selectedFormats.includes("3way") && (
-            <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-              <div className="w-3 h-0.5 bg-[#ec4899] shrink-0" />
-              <span>3-Way</span>
-            </div>
+            <LegendLineItem color={LINK_PALETTE.format3way} label="3-Way" />
           )}
           {selectedFormats.includes("royal_rumble") && (
-            <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-              <div className="w-3 h-0.5 bg-[#eab308] shrink-0" />
-              <span>Royal Rumble</span>
-            </div>
+            <LegendLineItem color={LINK_PALETTE.formatRoyalRumble} label="Royal Rumble" />
           )}
           {(selectedFormats.includes("3v3") ||
             selectedFormats.includes("5v5")) && (
-            <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-              <div className="w-3 h-0.5 bg-[#3b82f6] shrink-0" />
-              <span>3v3 / 5v5</span>
-            </div>
+            <LegendLineItem color={LINK_PALETTE.formatTeam} label="3v3 / 5v5" />
           )}
           {selectedFormats.includes("handicap") && (
-            <div className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300">
-              <div className="w-3 h-0.5 bg-[#10b981] shrink-0" />
-              <span>Handicap</span>
-            </div>
+            <LegendLineItem color={LINK_PALETTE.formatHandicap} label="Handicap" />
           )}
         </>
       )}
@@ -309,48 +276,36 @@ export function Legend({
 
       {/* Mobile Full-Width Legend Bottom Tray (< md) */}
       {isMobileOpen && (
-        <div className="md:hidden fixed inset-0 z-70 pointer-events-auto">
-          <div
-            aria-hidden="true"
-            onClick={() => onMobileOpenChange(false)}
-            className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
-          />
+        <MobileBottomSheet
+          ariaLabel="Map Legend"
+          onBackdropClick={handleCloseMobile}
+          maxHeightClass="max-h-[60dvh]"
+        >
+          <SheetDragHandle />
 
-          <div
-            role="dialog"
-            aria-label="Map Legend"
-            onWheel={(ev) => ev.stopPropagation()}
-            className="fixed inset-x-0 bottom-0 max-h-[60dvh] flex flex-col bg-[#0d0d0d] border-t border-neutral-800 shadow-2xl rounded-none"
-          >
-            <div
-              className="flex justify-center pt-2 pb-1 shrink-0"
-              aria-hidden="true"
+          <div className="flex items-center justify-between gap-2 px-4 pt-1 pb-2.5 border-b border-neutral-800/80 shrink-0">
+            <span className="text-[10px] uppercase tracking-wider text-neutral-300 font-semibold">
+              Map Legend
+            </span>
+            <button
+              type="button"
+              onClick={handleCloseMobile}
+              aria-label="Close Legend"
+              className="p-1.5 text-neutral-400 hover:text-white transition-colors cursor-pointer"
             >
-              <div className="w-8 h-0.5 bg-neutral-700" />
-            </div>
-
-            <div className="flex items-center justify-between gap-2 px-4 pt-1 pb-2.5 border-b border-neutral-800/80 shrink-0">
-              <span className="text-[10px] uppercase tracking-wider text-neutral-300 font-semibold">
-                Map Legend
-              </span>
-              <button
-                type="button"
-                onClick={() => onMobileOpenChange(false)}
-                aria-label="Close Legend"
-                className="p-1.5 text-neutral-400 hover:text-white transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-3.5">
-              {nodesSection}
-              <div className="h-px w-full bg-neutral-800/80" />
-              {renderLinksSection(false)}
-            </div>
+              <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+            </button>
           </div>
-        </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-3.5">
+            {nodesSection}
+            <div className="h-px w-full bg-neutral-800/80" />
+            {renderLinksSection(false)}
+          </div>
+        </MobileBottomSheet>
       )}
     </>
   );
 }
+
+export const Legend = React.memo(LegendComponent);

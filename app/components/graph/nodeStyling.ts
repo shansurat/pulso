@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getLeagueColor, hexToRgba } from '../../utils/leagues';
-import { getTeamNodeColor } from '../../utils/graphPalette';
+import { LINK_PALETTE, getTeamNodeColor } from '../../utils/graphPalette';
 import { getEndpointId } from '../../utils/graph';
 import {
   DUO_HALF_SEPARATION,
@@ -204,12 +204,12 @@ export function resolveLinkColor(
 
   if (selectedNodeId || selectedLink) {
     if (highlightLinks.has(link)) {
-      if (link.type === 'MEMBER_OF') return '#0ea5e9';
-      if (link.type === 'WON') return '#4ade80';
-      if (link.type === 'LOST') return '#f87171';
+      if (link.type === 'MEMBER_OF') return LINK_PALETTE.memberOf;
+      if (link.type === 'WON') return LINK_PALETTE.won;
+      if (link.type === 'LOST') return LINK_PALETTE.lost;
       if (link.type === 'DEFEATED') {
         const sourceId = getEndpointId(link.source);
-        return sourceId === selectedNodeId ? '#4ade80' : '#f87171';
+        return sourceId === selectedNodeId ? LINK_PALETTE.won : LINK_PALETTE.lost;
       }
       return '#FFFFFF';
     }
@@ -217,34 +217,40 @@ export function resolveLinkColor(
   }
 
   if (linkColorMode === 'battle_type') {
-    if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.6)';
-    if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.6)';
-    if (link.match_type === 'tryout') return 'rgba(59, 130, 246, 0.6)';
-    return 'rgba(107, 114, 128, 0.4)';
+    if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') {
+      return hexToRgba(LINK_PALETTE.judged, 0.6);
+    }
+    if (link.match_type === 'promo') return hexToRgba(LINK_PALETTE.promo, 0.6);
+    if (link.match_type === 'tryout') return hexToRgba(LINK_PALETTE.tryout, 0.6);
+    return hexToRgba(LINK_PALETTE.neutral, 0.4);
   }
 
   if (linkColorMode === 'format') {
-    if (link.match_format === '2v2') return 'rgba(168, 85, 247, 0.6)';
-    if (link.match_format === 'royal_rumble') return 'rgba(234, 179, 8, 0.6)';
-    if (link.match_format === '3way') return 'rgba(236, 72, 153, 0.6)';
-    if (link.match_format === '3v3' || link.match_format === '5v5') return 'rgba(59, 130, 246, 0.6)';
-    if (link.match_format === 'handicap') return 'rgba(16, 185, 129, 0.6)';
-    return 'rgba(107, 114, 128, 0.4)';
+    if (link.match_format === '2v2') return hexToRgba(LINK_PALETTE.format2v2, 0.6);
+    if (link.match_format === 'royal_rumble') return hexToRgba(LINK_PALETTE.formatRoyalRumble, 0.6);
+    if (link.match_format === '3way') return hexToRgba(LINK_PALETTE.format3way, 0.6);
+    if (link.match_format === '3v3' || link.match_format === '5v5') {
+      return hexToRgba(LINK_PALETTE.formatTeam, 0.6);
+    }
+    if (link.match_format === 'handicap') return hexToRgba(LINK_PALETTE.formatHandicap, 0.6);
+    return hexToRgba(LINK_PALETTE.neutral, 0.4);
   }
 
   if (linkColorMode === 'league') {
-    if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.35)';
+    if (link.type === 'MEMBER_OF') return hexToRgba(LINK_PALETTE.memberOf, 0.35);
     const primaryLeague = Array.isArray(link.leagues) && link.leagues.length > 0 ? link.leagues[0] : null;
     return hexToRgba(getLeagueColor(primaryLeague), 0.65);
   }
 
   // relation (default)
-  if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.3)';
-  if (link.type === 'WON') return 'rgba(74, 222, 128, 0.6)';
-  if (link.type === 'LOST') return 'rgba(248, 113, 113, 0.4)';
-  if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.4)';
-  if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.4)';
-  return '#6b7280';
+  if (link.type === 'MEMBER_OF') return hexToRgba(LINK_PALETTE.memberOf, 0.3);
+  if (link.type === 'WON') return hexToRgba(LINK_PALETTE.won, 0.6);
+  if (link.type === 'LOST') return hexToRgba(LINK_PALETTE.lost, 0.4);
+  if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') {
+    return hexToRgba(LINK_PALETTE.judged, 0.4);
+  }
+  if (link.match_type === 'promo') return hexToRgba(LINK_PALETTE.promo, 0.4);
+  return LINK_PALETTE.neutral;
 }
 
 /**
