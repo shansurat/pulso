@@ -2,9 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, Swords, Users, X } from 'lucide-react';
-import { GraphNode } from '../hooks/useGraphData';
+import { GraphNode } from '../types/graph';
 import { formatMatchFormat, getTeamTierLabel } from '../utils/helpers';
-import { getTeamNodeColor } from '../utils/geometries';
+import { getTeamNodeColor } from '../utils/graphPalette';
 
 interface SearchBarProps {
   searchQuery: string;

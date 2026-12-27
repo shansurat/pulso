@@ -8,7 +8,7 @@ import {
   NodeColorMode,
   NodeSizeBasis,
 } from '../hooks/useGraphConfig';
-import { LeagueOption } from '../hooks/useGraphData';
+import { LeagueOption } from '../types/graph';
 import {
   ALL_MATCH_FORMATS,
   MATCH_FORMAT_LABELS,

@@ -1,4 +1,4 @@
-import { getNeo4jSession, isNeo4jConfigured } from '@/lib/neo4j';
+import { getNeo4jSession, isNeo4jConfigured, toJsNumber } from '@/lib/neo4j';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
 import { redis } from '@/lib/redis';
 import { GRAPH_SNAPSHOT_KEY, KEEPALIVE_REDIS_KEY } from '@/lib/graph-cache';
@@ -9,16 +9,6 @@ export interface Neo4jKeepAliveStatus {
   lastPing: string | null;
   pingCount: number | null;
   error?: string;
-}
-
-function toJsNumber(value: unknown): number | null {
-  if (value == null) return null;
-  if (typeof value === 'number') return value;
-  if (typeof value === 'object' && 'toNumber' in value && typeof (value as { toNumber: () => number }).toNumber === 'function') {
-    return (value as { toNumber: () => number }).toNumber();
-  }
-  const parsed = Number(value);
-  return Number.isNaN(parsed) ? null : parsed;
 }
 
 /**

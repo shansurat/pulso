@@ -5,7 +5,7 @@ import {
   pingRedisKeepAlive,
   pingSupabaseKeepAlive,
 } from '@/lib/keepalive';
-import { fetchGraphDataForVisualization } from '@/app/actions';
+import { fetchGraphDataForVisualization } from '@/lib/graph-data';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

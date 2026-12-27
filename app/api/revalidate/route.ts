@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { verifyApiSecret } from '@/lib/api-auth';
 import { invalidateFreshGraphCache } from '@/lib/graph-cache';
-import { fetchGraphDataForVisualization } from '@/app/actions';
+import { fetchGraphDataForVisualization } from '@/lib/graph-data';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

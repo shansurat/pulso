@@ -3,8 +3,8 @@
 import React, { useEffect } from "react";
 import { Info, X } from "lucide-react";
 import { getLeagueColor } from "../utils/leagues";
-import { TEAM_NODE_COLORS } from "../utils/geometries";
-import { LeagueOption } from "../hooks/useGraphData";
+import { TEAM_NODE_COLORS } from "../utils/graphPalette";
+import { LeagueOption } from "../types/graph";
 import { LinkColorMode, NodeColorMode } from "../hooks/useGraphConfig";
 
 interface LegendProps {

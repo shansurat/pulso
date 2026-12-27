@@ -1,7 +1,7 @@
+import { cache } from 'react';
 import { createClient } from '@/utils/supabase/server';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
-
-const ALLOWED_ADMIN_ROLES = new Set(['admin', 'superadmin']);
+import { isAdminRole } from '@/lib/roles';
 
 export interface AuthenticatedAdmin {
   userId: string;
@@ -12,14 +12,16 @@ export interface AuthenticatedAdmin {
 /**
  * Checks whether the current request belongs to an authenticated Supabase user
  * with an `admin` or `superadmin` role in `public.profiles`.
+ * Memoized per-request via `React.cache` so layout, page, and server actions
+ * share a single auth + profile lookup.
  */
-export async function getAuthenticatedAdmin(): Promise<{
+export const getAuthenticatedAdmin = cache(async (): Promise<{
   authenticated: boolean;
   isAdmin: boolean;
   admin: AuthenticatedAdmin | null;
   email: string | null;
   role: string | null;
-}> {
+}> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -44,7 +46,7 @@ export async function getAuthenticatedAdmin(): Promise<{
     .maybeSingle();
 
   const role = typeof profile?.role === 'string' ? profile.role : 'user';
-  const isAdmin = ALLOWED_ADMIN_ROLES.has(role);
+  const isAdmin = isAdminRole(role);
 
   return {
     authenticated: true,
@@ -59,7 +61,7 @@ export async function getAuthenticatedAdmin(): Promise<{
         }
       : null,
   };
-}
+});
 
 /**
  * Enforces admin authorization for Server Actions and admin handlers.

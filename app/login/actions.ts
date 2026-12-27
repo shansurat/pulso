@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/utils/supabase/server';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
+import { isAdminRole } from '@/lib/roles';
 
 export async function login(formData: FormData) {
   const supabase = await createClient();
@@ -26,7 +27,7 @@ export async function login(formData: FormData) {
     .eq('id', data.user.id)
     .maybeSingle();
 
-  if (profile?.role !== 'admin' && profile?.role !== 'superadmin') {
+  if (!isAdminRole(profile?.role)) {
     await supabase.auth.signOut();
     redirect('/login?message=Admin privileges required');
   }

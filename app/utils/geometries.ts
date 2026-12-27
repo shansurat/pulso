@@ -10,18 +10,6 @@ export const PENTAMER_LOBE_RADIUS = 0.96;
 export const PENTAMER_EQ_RADIUS = 0.76;
 export const PENTAMER_AXIAL_Z = PENTAMER_EQ_RADIUS * Math.SQRT2;
 
-export const TEAM_NODE_COLORS = {
-  duo: '#38bdf8',   // 2v2 (Sky Cyan)
-  trio: '#a855f7',  // 3v3 (Purple)
-  squad: '#f472b6', // 5v5 / 4+ (Pink / Magenta)
-} as const;
-
-export function getTeamNodeColor(memberCount: number): string {
-  if (memberCount === 3) return TEAM_NODE_COLORS.trio;
-  if (memberCount >= 4) return TEAM_NODE_COLORS.squad;
-  return TEAM_NODE_COLORS.duo;
-}
-
 const SQRT3 = Math.sqrt(3);
 export const TRIO_LOBE_CENTERS: readonly THREE.Vector3[] = [
   new THREE.Vector3(TRIO_RING_RADIUS, 0, 0),
@@ -583,4 +571,53 @@ export function createPentamerMoleculeGeometry(
   geometry.computeBoundingSphere();
 
   return geometry;
+}
+
+let cachedSphereGeometry: THREE.BufferGeometry | null = null;
+let cachedOctahedronGeometry: THREE.BufferGeometry | null = null;
+let cachedDodecahedronGeometry: THREE.BufferGeometry | null = null;
+let cachedDuoMoleculeGeometry: THREE.BufferGeometry | null = null;
+let cachedTrioMoleculeGeometry: THREE.BufferGeometry | null = null;
+let cachedPentamerMoleculeGeometry: THREE.BufferGeometry | null = null;
+
+export function getSharedSphereGeometry(): THREE.BufferGeometry {
+  if (!cachedSphereGeometry) {
+    cachedSphereGeometry = new THREE.SphereGeometry(1, 16, 16);
+  }
+  return cachedSphereGeometry;
+}
+
+export function getSharedOctahedronGeometry(): THREE.BufferGeometry {
+  if (!cachedOctahedronGeometry) {
+    cachedOctahedronGeometry = new THREE.OctahedronGeometry(1);
+  }
+  return cachedOctahedronGeometry;
+}
+
+export function getSharedDodecahedronGeometry(): THREE.BufferGeometry {
+  if (!cachedDodecahedronGeometry) {
+    cachedDodecahedronGeometry = new THREE.DodecahedronGeometry(1);
+  }
+  return cachedDodecahedronGeometry;
+}
+
+export function getDuoMoleculeGeometry(): THREE.BufferGeometry {
+  if (!cachedDuoMoleculeGeometry) {
+    cachedDuoMoleculeGeometry = createDuoMoleculeGeometry();
+  }
+  return cachedDuoMoleculeGeometry;
+}
+
+export function getTrioMoleculeGeometry(): THREE.BufferGeometry {
+  if (!cachedTrioMoleculeGeometry) {
+    cachedTrioMoleculeGeometry = createTrioMoleculeGeometry();
+  }
+  return cachedTrioMoleculeGeometry;
+}
+
+export function getPentamerMoleculeGeometry(): THREE.BufferGeometry {
+  if (!cachedPentamerMoleculeGeometry) {
+    cachedPentamerMoleculeGeometry = createPentamerMoleculeGeometry();
+  }
+  return cachedPentamerMoleculeGeometry;
 }

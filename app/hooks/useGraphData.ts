@@ -1,54 +1,20 @@
 import { useMemo } from 'react';
 import { UNASSIGNED_LEAGUE } from '../utils/leagues';
 import { formatMatchFormat } from '../utils/helpers';
+import {
+  GraphData,
+  GraphLink,
+  GraphNode,
+  LeagueOption,
+  NodeStats,
+} from '../types/graph';
+import {
+  buildNodeMap,
+  collectNodeNeighborhood,
+  getEndpointId,
+} from '../utils/graph';
 
-export interface GraphNode {
-  id: string;
-  name: string;
-  val: number;
-  group?: string;
-  hometown?: string | null;
-  total_views?: number | null;
-  avatar_url?: string | null;
-  bio?: string | null;
-  x?: number;
-  y?: number;
-  z?: number;
-  battleCount?: number;
-  memberIds?: string[];
-  event_name?: string | null;
-  year?: number | null;
-  match_format?: string | null;
-  match_type?: string | null;
-  leagues?: string[] | null;
-}
-
-export interface GraphLink {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  source: string | any;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  target: string | any;
-  type: string;
-  year?: number | null;
-  match_type?: string | null;
-  match_format?: string | null;
-  battle_name?: string | null;
-  view_count?: number | null;
-  event_name?: string | null;
-  battle_id?: string | null;
-  winner?: string[] | null;
-  leagues?: string[] | null;
-}
-
-export interface GraphData {
-  nodes: GraphNode[];
-  links: GraphLink[];
-}
-
-export interface LeagueOption {
-  name: string;
-  count: number;
-}
+export type { GraphData, GraphLink, GraphNode, LeagueOption, NodeStats };
 
 export interface UseGraphDataProps {
   graphData: GraphData;
@@ -58,13 +24,14 @@ export interface UseGraphDataProps {
   selectedMatchType: string;
   officialOnly: boolean;
   searchQuery: string;
-  sortBy: 'name' | 'winRate' | 'views' | 'wins' | 'losses';
+  sortBy?: 'name' | 'winRate' | 'views' | 'wins' | 'losses';
   selectedNodeId: string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   selectedLink: any | null;
 }
 
-const HUB_FORMATS = ['royal_rumble', '3way'];
+const HUB_FORMATS = new Set(['royal_rumble', '3way']);
+const DEFAULT_GENERIC_HUB_NAMES = new Set(['Royal Rumble', '3-Way Battle', '3way', 'royal_rumble']);
 
 export function useGraphData({
   graphData,
@@ -74,7 +41,7 @@ export function useGraphData({
   selectedMatchType,
   officialOnly,
   searchQuery,
-  sortBy,
+  sortBy = 'name',
   selectedNodeId,
   selectedLink,
 }: UseGraphDataProps) {
@@ -117,10 +84,15 @@ export function useGraphData({
   }, [graphData]);
 
   const displayData = useMemo(() => {
+    const rawNodeById = buildNodeMap(graphData.nodes);
+    const selectedYearNum = selectedYear === 'All' ? null : parseInt(selectedYear, 10);
+    const selectedLeaguesSet = selectedLeagues !== null ? new Set(selectedLeagues) : null;
+    const selectedFormatsSet = new Set(selectedFormats);
+
     // 1. Filter links based on selected filters (League, Year, Match Type, and Match Format list)
     const initialLinks = graphData.links.filter(link => {
       if (link.type === 'MEMBER_OF') return true;
-      
+
       if (officialOnly) {
         const winners = link.winner || [];
         const isUnjudged = winners.includes('Unjudged');
@@ -128,19 +100,19 @@ export function useGraphData({
         if (isUnjudged || !hasResult) return false;
       }
 
-      if (selectedLeagues !== null) {
+      if (selectedLeaguesSet !== null) {
         const linkLeagues = Array.isArray(link.leagues) && link.leagues.length > 0
           ? link.leagues
           : [UNASSIGNED_LEAGUE];
-        if (!linkLeagues.some(l => selectedLeagues.includes(l))) return false;
+        if (!linkLeagues.some(l => selectedLeaguesSet.has(l))) return false;
       }
 
-      if (selectedYear !== 'All' && link.year !== parseInt(selectedYear)) return false;
+      if (selectedYearNum !== null && link.year !== selectedYearNum) return false;
 
       if (selectedMatchType !== 'All' && link.match_type !== selectedMatchType) return false;
 
       const format = link.match_format || '1v1';
-      return selectedFormats.includes(format);
+      return selectedFormatsSet.has(format);
     });
 
     // 2. Scan links to find royal rumbles / 3-way matches and group them
@@ -158,11 +130,12 @@ export function useGraphData({
       leagues: string[];
     }> = {};
 
-    initialLinks.forEach(link => {
-      if (link.type === 'MEMBER_OF') return;
-      if (HUB_FORMATS.includes(link.match_format || '')) {
+    for (let i = 0; i < initialLinks.length; i++) {
+      const link = initialLinks[i];
+      if (link.type === 'MEMBER_OF') continue;
+      if (HUB_FORMATS.has(link.match_format || '')) {
         const battleId = link.battle_id;
-        if (!battleId) return;
+        if (!battleId) continue;
 
         if (!battleHubs[battleId]) {
           const defaultName = link.match_format === '3way' ? '3-Way Battle' : 'Royal Rumble';
@@ -177,12 +150,12 @@ export function useGraphData({
             match_type: link.match_type || 'other',
             match_format: link.match_format || 'royal_rumble',
             winner: link.winner || null,
-            leagues: Array.isArray(link.leagues) ? link.leagues : []
+            leagues: Array.isArray(link.leagues) ? link.leagues : [],
           };
         }
 
-        const sId = typeof link.source === 'object' ? link.source.id : link.source;
-        const tId = typeof link.target === 'object' ? link.target.id : link.target;
+        const sId = getEndpointId(link.source);
+        const tId = getEndpointId(link.target);
 
         battleHubs[battleId].participants.add(sId);
         battleHubs[battleId].participants.add(tId);
@@ -191,22 +164,16 @@ export function useGraphData({
           battleHubs[battleId].winnerId = sId;
         }
       }
-    });
+    }
 
     const getBattleName = (hub: typeof battleHubs[string]) => {
-      const defaultGenericNames = ['Royal Rumble', '3-Way Battle', '3way', 'royal_rumble'];
-      const hasSpecificName = hub.name && !defaultGenericNames.includes(hub.name);
-      
+      const hasSpecificName = hub.name && !DEFAULT_GENERIC_HUB_NAMES.has(hub.name);
       if (hasSpecificName) return hub.name;
 
-      const names = Array.from(hub.participants).map(pId => {
-        const node = graphData.nodes.find(n => n.id === pId);
-        return node ? node.name : pId;
-      });
+      const names = Array.from(hub.participants).map(pId => rawNodeById.get(pId)?.name ?? pId);
 
       if (hub.winnerId) {
-        const winnerNode = graphData.nodes.find(n => n.id === hub.winnerId);
-        const winnerName = winnerNode ? winnerNode.name : hub.winnerId;
+        const winnerName = rawNodeById.get(hub.winnerId)?.name ?? hub.winnerId;
         const otherNames = names.filter(n => n !== winnerName);
         return [winnerName, ...otherNames].join(' vs ');
       }
@@ -215,11 +182,16 @@ export function useGraphData({
     };
 
     // 3. Separate standard links from hub links, and generate redirected links
-    const nonRumbleLinks = initialLinks.filter(link => !HUB_FORMATS.includes(link.match_format || '') || link.type === 'MEMBER_OF');
-    const rumbleRedirectedLinks: typeof graphData.links = [];
+    const nonRumbleLinks = initialLinks.filter(
+      link => !HUB_FORMATS.has(link.match_format || '') || link.type === 'MEMBER_OF'
+    );
+    const rumbleRedirectedLinks: GraphLink[] = [];
+    const resolvedHubNames = new Map<string, string>();
 
     Object.values(battleHubs).forEach(rumble => {
       const resolvedBattleName = getBattleName(rumble);
+      resolvedHubNames.set(rumble.id, resolvedBattleName);
+
       rumble.participants.forEach(participantId => {
         const isWinner = rumble.winnerId === participantId;
         const linkType = isWinner ? 'WON' : 'LOST';
@@ -228,7 +200,7 @@ export function useGraphData({
         rumbleRedirectedLinks.push({
           source: isWinner ? participantId : rumble.id,
           target: isWinner ? rumble.id : participantId,
-          type: type,
+          type,
           battle_id: rumble.id,
           match_format: rumble.match_format,
           battle_name: resolvedBattleName,
@@ -237,7 +209,7 @@ export function useGraphData({
           view_count: rumble.view_count,
           match_type: rumble.match_type,
           winner: rumble.winner,
-          leagues: rumble.leagues
+          leagues: rumble.leagues,
         });
       });
     });
@@ -259,8 +231,8 @@ export function useGraphData({
     const activeBattleIds = new Set(Object.keys(battleHubs));
 
     links = links.filter(link => {
-      const sId = typeof link.source === 'object' ? link.source.id : link.source;
-      const tId = typeof link.target === 'object' ? link.target.id : link.target;
+      const sId = getEndpointId(link.source);
+      const tId = getEndpointId(link.target);
       const isSourceValid = validNodeIds.has(sId) || activeBattleIds.has(sId);
       const isTargetValid = validNodeIds.has(tId) || activeBattleIds.has(tId);
       return isSourceValid && isTargetValid;
@@ -268,76 +240,88 @@ export function useGraphData({
 
     // 6. Prune Teams and MEMBER_OF links if the team has no active battles
     const activeTeamIds = new Set<string>();
-    links.forEach(link => {
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i];
       if (link.type !== 'MEMBER_OF') {
-        const sId = typeof link.source === 'object' ? link.source.id : link.source;
-        const tId = typeof link.target === 'object' ? link.target.id : link.target;
+        const sId = getEndpointId(link.source);
+        const tId = getEndpointId(link.target);
         if (sId.startsWith('team_')) activeTeamIds.add(sId);
         if (tId.startsWith('team_')) activeTeamIds.add(tId);
       }
-    });
+    }
 
     // Prune MEMBER_OF links whose team has no active battles
     links = links.filter(link => {
       if (link.type === 'MEMBER_OF') {
-        const tId = typeof link.target === 'object' ? link.target.id : link.target;
-        return activeTeamIds.has(tId);
+        return activeTeamIds.has(getEndpointId(link.target));
       }
       return true;
     });
 
-    // Prune Team nodes and Emcees that have no active links
-    nodes = nodes.filter(node => {
-      if (node.group === 'Team') {
-        return activeTeamIds.has(node.id);
-      }
-      return links.some(link => {
-        const sId = typeof link.source === 'object' ? link.source.id : link.source;
-        const tId = typeof link.target === 'object' ? link.target.id : link.target;
-        return sId === node.id || tId === node.id;
-      });
-    });
+    // Single pass over active links: collect connected IDs, degree counts, and team↔member indices
+    const connectedNodeIds = new Set<string>();
+    const degreeCount = new Map<string, number>();
+    const teamMembers = new Map<string, string[]>();
+    const emceeTeams = new Map<string, Set<string>>();
 
-    // Calculate degree (total active battles) for each node
-    const degreeCount: Record<string, number> = {};
-    const teamMembers: Record<string, string[]> = {};
-    
-    links.forEach(link => {
-      const sId = typeof link.source === 'object' ? link.source.id : link.source;
-      const tId = typeof link.target === 'object' ? link.target.id : link.target;
-      
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i];
+      const sId = getEndpointId(link.source);
+      const tId = getEndpointId(link.target);
+      connectedNodeIds.add(sId);
+      connectedNodeIds.add(tId);
+
       if (link.type === 'MEMBER_OF') {
-        if (!teamMembers[tId]) teamMembers[tId] = [];
-        teamMembers[tId].push(sId);
+        let members = teamMembers.get(tId);
+        if (!members) {
+          members = [];
+          teamMembers.set(tId, members);
+        }
+        members.push(sId);
+
+        let teams = emceeTeams.get(sId);
+        if (!teams) {
+          teams = new Set<string>();
+          emceeTeams.set(sId, teams);
+        }
+        teams.add(tId);
       } else {
-        degreeCount[sId] = (degreeCount[sId] || 0) + 1;
-        degreeCount[tId] = (degreeCount[tId] || 0) + 1;
+        degreeCount.set(sId, (degreeCount.get(sId) ?? 0) + 1);
+        degreeCount.set(tId, (degreeCount.get(tId) ?? 0) + 1);
       }
-    });
+    }
 
-    nodes = nodes.map(node => {
-      let trueCount = degreeCount[node.id] || 0;
-      if (node.group === 'Emcee') {
-        Object.keys(teamMembers).forEach(teamId => {
-          if (teamMembers[teamId].includes(node.id)) {
-            trueCount += (degreeCount[teamId] || 0);
+    // Prune inactive nodes and compute true battleCount in O(N)
+    nodes = nodes
+      .filter(node =>
+        node.group === 'Team' ? activeTeamIds.has(node.id) : connectedNodeIds.has(node.id)
+      )
+      .map(node => {
+        let trueCount = degreeCount.get(node.id) ?? 0;
+        if (node.group === 'Emcee') {
+          const joinedTeams = emceeTeams.get(node.id);
+          if (joinedTeams) {
+            joinedTeams.forEach(teamId => {
+              trueCount += degreeCount.get(teamId) ?? 0;
+            });
           }
-        });
-      }
-      return {
-        ...node,
-        battleCount: trueCount,
-        ...(node.group === 'Team' ? { memberIds: teamMembers[node.id] ?? [] } : {}),
-      };
-    });
+        }
+        return {
+          ...node,
+          battleCount: trueCount,
+          ...(node.group === 'Team' ? { memberIds: teamMembers.get(node.id) ?? [] } : {}),
+        };
+      });
 
-    // 7. Inject Battle nodes into the nodes array with centroid coordinates
+    // 7. Inject Battle nodes into the nodes array with centroid coordinates (O(1) participant lookup)
+    const activeNodeById = buildNodeMap(nodes);
+
     Object.values(battleHubs).forEach(rumble => {
-      const battleNodeName = getBattleName(rumble);
+      const battleNodeName = resolvedHubNames.get(rumble.id) ?? getBattleName(rumble);
 
       let sumX = 0, sumY = 0, sumZ = 0, coordCount = 0;
       rumble.participants.forEach(pId => {
-        const pNode = nodes.find(n => n.id === pId);
+        const pNode = activeNodeById.get(pId);
         if (pNode && typeof pNode.x === 'number' && typeof pNode.y === 'number' && typeof pNode.z === 'number') {
           sumX += pNode.x;
           sumY += pNode.y;
@@ -362,8 +346,8 @@ export function useGraphData({
         ...(coordCount > 0 ? {
           x: sumX / coordCount,
           y: sumY / coordCount,
-          z: sumZ / coordCount
-        } : {})
+          z: sumZ / coordCount,
+        } : {}),
       };
 
       nodes.push(battleNode);
@@ -372,50 +356,62 @@ export function useGraphData({
     // 8. Ensure links have string IDs for source and target to prevent react-force-graph crashes
     links = links.map(link => ({
       ...link,
-      source: typeof link.source === 'object' ? link.source.id : link.source,
-      target: typeof link.target === 'object' ? link.target.id : link.target,
+      source: getEndpointId(link.source),
+      target: getEndpointId(link.target),
     }));
 
     return { nodes, links };
   }, [graphData, selectedLeagues, selectedYear, selectedMatchType, selectedFormats, officialOnly]);
 
-  const nodeStats = useMemo(() => {
-    const stats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }> = {};
-    displayData.nodes.forEach(node => { stats[node.id] = { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0.5 }; });
+  const nodeById = useMemo(() => buildNodeMap(displayData.nodes), [displayData.nodes]);
 
-    displayData.links.forEach(link => {
-      if (link.type === 'MEMBER_OF' || link.type === 'ATTENDED') return;
-      if (link.match_type === 'promo' || link.match_type === 'tryout') return;
+  const nodeStats = useMemo(() => {
+    const stats: Record<string, NodeStats> = {};
+    const teamMembersByTeamId = new Map<string, string[]>();
+
+    for (let i = 0; i < displayData.nodes.length; i++) {
+      const node = displayData.nodes[i];
+      stats[node.id] = { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0.5 };
+      if (node.group === 'Team' && node.memberIds && node.memberIds.length > 0) {
+        teamMembersByTeamId.set(node.id, node.memberIds);
+      }
+    }
+
+    const applyStatToId = (uId: string, result: 'win' | 'loss' | 'draw') => {
+      let entry = stats[uId];
+      if (!entry) {
+        entry = { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0.5 };
+        stats[uId] = entry;
+      }
+      if (result === 'win') entry.wins += 1;
+      else if (result === 'loss') entry.losses += 1;
+      else entry.draws += 1;
+      entry.total += 1;
+    };
+
+    const applyStats = (id: string, result: 'win' | 'loss' | 'draw') => {
+      applyStatToId(id, result);
+      const members = teamMembersByTeamId.get(id);
+      if (members) {
+        for (let m = 0; m < members.length; m++) {
+          applyStatToId(members[m], result);
+        }
+      }
+    };
+
+    for (let i = 0; i < displayData.links.length; i++) {
+      const link = displayData.links[i];
+      if (link.type === 'MEMBER_OF' || link.type === 'ATTENDED') continue;
+      if (link.match_type === 'promo' || link.match_type === 'tryout') continue;
 
       const winners = link.winner || [];
-      if (winners.includes('Unjudged')) return;
+      if (winners.includes('Unjudged')) continue;
 
-      const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-      const targetId = typeof link.target === 'object' ? link.target.id : link.target;
+      const sourceId = getEndpointId(link.source);
+      const targetId = getEndpointId(link.target);
 
       if (!stats[sourceId]) stats[sourceId] = { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0.5 };
       if (!stats[targetId]) stats[targetId] = { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0.5 };
-
-      // Helper to apply stats to a node and its team members (if any)
-      const applyStats = (id: string, result: 'win' | 'loss' | 'draw') => {
-        const idsToUpdate = [id];
-        // If it's a team node, also update its members
-        if (displayData.nodes.find(n => n.id === id)?.group === 'Team') {
-          displayData.links.forEach(l => {
-            const sId = typeof l.source === 'object' ? l.source.id : l.source;
-            const tId = typeof l.target === 'object' ? l.target.id : l.target;
-            if (l.type === 'MEMBER_OF' && tId === id) idsToUpdate.push(sId);
-          });
-        }
-        
-        idsToUpdate.forEach(uId => {
-          if (!stats[uId]) stats[uId] = { wins: 0, losses: 0, draws: 0, total: 0, winRate: 0.5 };
-          if (result === 'win') stats[uId].wins += 1;
-          else if (result === 'loss') stats[uId].losses += 1;
-          else if (result === 'draw') stats[uId].draws += 1;
-          stats[uId].total += 1;
-        });
-      };
 
       if (link.type === 'DEFEATED') {
         applyStats(sourceId, 'win');
@@ -434,41 +430,39 @@ export function useGraphData({
           applyStats(sourceId, 'draw');
         }
       }
-    });
+    }
 
-    Object.values(stats).forEach(stat => { if (stat.total > 0) stat.winRate = stat.wins / stat.total; });
+    Object.values(stats).forEach(stat => {
+      if (stat.total > 0) stat.winRate = stat.wins / stat.total;
+    });
     return stats;
   }, [displayData]);
 
   const filteredEmceesList = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    let searchable = displayData.nodes.filter(
-      n => n.group === 'Emcee' || n.group === 'Team' || n.group === 'Battle'
-    );
+    if (!query) return [];
 
-    if (query) {
-      searchable = searchable.filter(n => {
-        if (n.name.toLowerCase().includes(query)) return true;
-        if (n.group === 'Battle') {
-          if (n.event_name && n.event_name.toLowerCase().includes(query)) return true;
-          const fmtLabel = formatMatchFormat(n.match_format).toLowerCase();
-          if (fmtLabel && fmtLabel.includes(query)) return true;
-        }
-        return false;
-      });
-    }
+    const searchable = displayData.nodes.filter(n => {
+      if (n.group !== 'Emcee' && n.group !== 'Team' && n.group !== 'Battle') return false;
+      if (n.name.toLowerCase().includes(query)) return true;
+      if (n.group === 'Battle') {
+        if (n.event_name && n.event_name.toLowerCase().includes(query)) return true;
+        const fmtLabel = formatMatchFormat(n.match_format).toLowerCase();
+        if (fmtLabel && fmtLabel.includes(query)) return true;
+      }
+      return false;
+    });
 
     const groupOrder: Record<string, number> = { Emcee: 0, Team: 1, Battle: 2 };
 
-    return [...searchable].sort((a, b) => {
-      if (query) {
-        const aStarts = a.name.toLowerCase().startsWith(query) ? 0 : 1;
-        const bStarts = b.name.toLowerCase().startsWith(query) ? 0 : 1;
-        if (aStarts !== bStarts) return aStarts - bStarts;
-        const aGroup = groupOrder[a.group ?? ''] ?? 3;
-        const bGroup = groupOrder[b.group ?? ''] ?? 3;
-        if (aGroup !== bGroup) return aGroup - bGroup;
-      }
+    return searchable.sort((a, b) => {
+      const aStarts = a.name.toLowerCase().startsWith(query) ? 0 : 1;
+      const bStarts = b.name.toLowerCase().startsWith(query) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      const aGroup = groupOrder[a.group ?? ''] ?? 3;
+      const bGroup = groupOrder[b.group ?? ''] ?? 3;
+      if (aGroup !== bGroup) return aGroup - bGroup;
+
       if (sortBy === 'name') return a.name.localeCompare(b.name);
       if (sortBy === 'winRate') return (nodeStats[b.id]?.winRate ?? 0) - (nodeStats[a.id]?.winRate ?? 0);
       if (sortBy === 'views') return (b.total_views ?? 0) - (a.total_views ?? 0);
@@ -505,8 +499,8 @@ export function useGraphData({
 
   const selectedNode = useMemo(() => {
     if (!selectedNodeId) return null;
-    return displayData.nodes.find(n => n.id === selectedNodeId) || null;
-  }, [selectedNodeId, displayData.nodes]);
+    return nodeById.get(selectedNodeId) ?? null;
+  }, [selectedNodeId, nodeById]);
 
   const battleParticipants = useMemo(() => {
     let battleId: string | null = null;
@@ -518,101 +512,57 @@ export function useGraphData({
 
     if (!battleId) return [];
 
-    const siblingLinks = displayData.links.filter(
-      link => link.battle_id === battleId
-    );
-
     const participantIds = new Set<string>();
-    siblingLinks.forEach(link => {
-      const sId = typeof link.source === 'object' ? link.source.id : link.source;
-      const tId = typeof link.target === 'object' ? link.target.id : link.target;
+    for (let i = 0; i < displayData.links.length; i++) {
+      const link = displayData.links[i];
+      if (link.battle_id !== battleId) continue;
+      const sId = getEndpointId(link.source);
+      const tId = getEndpointId(link.target);
       if (sId !== battleId) participantIds.add(sId);
       if (tId !== battleId) participantIds.add(tId);
-    });
-
-    return displayData.nodes.filter(node => participantIds.has(node.id));
-  }, [selectedLink, selectedNode, displayData]);
-
-  const { highlightNodes, highlightLinks } = useMemo(() => {
-    const hNodes = new Set<string>();
-    const hLinks = new Set<any>();
-
-    if (selectedLink) {
-      hLinks.add(selectedLink);
-      hNodes.add(typeof selectedLink.source === 'object' ? selectedLink.source.id : selectedLink.source);
-      hNodes.add(typeof selectedLink.target === 'object' ? selectedLink.target.id : selectedLink.target);
-    } else if (selectedNodeId) {
-      hNodes.add(selectedNodeId);
-      
-      const hubIds = new Set<string>();
-      const teamIds = new Set<string>();
-
-      // First pass: find direct neighbors and collect any Battle Hubs and Team Hubs
-      displayData.links.forEach(link => {
-        const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-        const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-        
-        if (sourceId === selectedNodeId) { 
-          hLinks.add(link); 
-          hNodes.add(targetId); 
-          const targetGroup = displayData.nodes.find(n => n.id === targetId)?.group;
-          if (targetGroup === 'Battle') hubIds.add(targetId);
-          if (targetGroup === 'Team' && link.type === 'MEMBER_OF') teamIds.add(targetId);
-        }
-        else if (targetId === selectedNodeId) { 
-          hLinks.add(link); 
-          hNodes.add(sourceId); 
-          const sourceGroup = displayData.nodes.find(n => n.id === sourceId)?.group;
-          if (sourceGroup === 'Battle') hubIds.add(sourceId);
-          if (sourceGroup === 'Team' && link.type === 'MEMBER_OF') teamIds.add(sourceId);
-        }
-      });
-
-      // Second pass: if the selected node belongs to Teams, highlight the Teams' battles and opponent nodes (but not individual opponents)
-      if (teamIds.size > 0) {
-        displayData.links.forEach(link => {
-          if (link.type === 'MEMBER_OF') return; // Do not traverse the opponent team's members, nor our own
-          
-          const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-          const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-          
-          if (teamIds.has(sourceId)) {
-            hLinks.add(link);
-            hNodes.add(targetId);
-            if (displayData.nodes.find(n => n.id === targetId)?.group === 'Battle') hubIds.add(targetId);
-          } else if (teamIds.has(targetId)) {
-            hLinks.add(link);
-            hNodes.add(sourceId);
-            if (displayData.nodes.find(n => n.id === sourceId)?.group === 'Battle') hubIds.add(sourceId);
-          }
-        });
-      }
-
-      // Third pass: if we found Battle Hubs (directly or via Team), expand to all participants in those battles
-      if (hubIds.size > 0) {
-        displayData.links.forEach(link => {
-          const sourceId = typeof link.source === 'object' ? link.source.id : link.source;
-          const targetId = typeof link.target === 'object' ? link.target.id : link.target;
-          
-          if (hubIds.has(sourceId)) {
-            hLinks.add(link);
-            hNodes.add(targetId);
-          } else if (hubIds.has(targetId)) {
-            hLinks.add(link);
-            hNodes.add(sourceId);
-          }
-        });
-      }
     }
 
-    return { highlightNodes: hNodes, highlightLinks: hLinks };
-  }, [selectedNodeId, selectedLink, displayData]);
+    const participants: GraphNode[] = [];
+    participantIds.forEach(id => {
+      const node = nodeById.get(id);
+      if (node) participants.push(node);
+    });
+    return participants;
+  }, [selectedLink, selectedNode, displayData.links, nodeById]);
+
+  const { highlightNodes, highlightLinks } = useMemo(() => {
+    if (selectedLink) {
+      const hNodes = new Set<string>([
+        getEndpointId(selectedLink.source),
+        getEndpointId(selectedLink.target),
+      ]);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const hLinks = new Set<any>([selectedLink]);
+      return { highlightNodes: hNodes, highlightLinks: hLinks };
+    }
+
+    if (selectedNodeId) {
+      const neighborhood = collectNodeNeighborhood(selectedNodeId, nodeById, displayData.links);
+      return {
+        highlightNodes: neighborhood.nodeIds,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        highlightLinks: neighborhood.links as Set<any>,
+      };
+    }
+
+    return {
+      highlightNodes: new Set<string>(),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      highlightLinks: new Set<any>(),
+    };
+  }, [selectedNodeId, selectedLink, displayData.links, nodeById]);
 
   return {
     availableLeagues,
     availableYears,
     availableMatchTypes,
     displayData,
+    nodeById,
     nodeStats,
     filteredEmceesList,
     visibleStats,

@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache';
-import { getNeo4jSession } from '@/lib/neo4j';
+import { getNeo4jSession, toJsNumberOrZero } from '@/lib/neo4j';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
 import { supabase as anonSupabase } from '@/lib/supabase';
 import { requireAdminUser } from '@/lib/admin-auth';
@@ -20,7 +20,7 @@ import {
   syncSingleEmcee,
   syncSingleEvent,
 } from '@/lib/neo4j-sync';
-import { fetchGraphDataForVisualization } from '@/app/actions';
+import { fetchGraphDataForVisualization } from '@/lib/graph-data';
 
 export async function getNeo4jStats() {
   await requireAdminUser();
@@ -39,12 +39,12 @@ export async function getNeo4jStats() {
 
     const nodes = nodeRes.records.map((rec) => ({
       label: rec.get('label'),
-      count: rec.get('count').toNumber(),
+      count: toJsNumberOrZero(rec.get('count')),
     }));
 
     const relationships = relRes.records.map((rec) => ({
       type: rec.get('type'),
-      count: rec.get('count').toNumber(),
+      count: toJsNumberOrZero(rec.get('count')),
     }));
 
     return { success: true, data: { nodes, relationships } };

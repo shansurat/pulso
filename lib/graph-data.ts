@@ -1,6 +1,4 @@
-'use server'
-
-import { getNeo4jSession } from '@/lib/neo4j';
+import { getNeo4jSession, toJsNumber, toJsNumberOrZero } from '@/lib/neo4j';
 import {
   readFreshGraphCache,
   readSnapshotGraphCache,
@@ -8,30 +6,36 @@ import {
 } from '@/lib/graph-cache';
 import { forceSimulation, forceLink, forceManyBody, forceCenter } from 'd3-force-3d';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function precompute3DLayout(nodes: any[], links: any[]) {
   const simLinks = links
     .filter(l => l.source && l.target && l.type !== 'MEMBER_OF')
     .map(l => ({
       source: typeof l.source === 'object' ? l.source.id : l.source,
-      target: typeof l.target === 'object' ? l.target.id : l.target
+      target: typeof l.target === 'object' ? l.target.id : l.target,
     }));
 
   const simNodes = nodes.map(n => ({ id: n.id }));
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sim = (forceSimulation as any)(simNodes, 3)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .force('link', (forceLink as any)(simLinks).id((d: any) => d.id).distance(35))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .force('charge', (forceManyBody as any)().strength(-60))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .force('center', (forceCenter as any)())
     .stop();
 
   for (let i = 0; i < 90; i++) sim.tick();
 
   const coordsMap = new Map<string, { x: number; y: number; z: number }>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   simNodes.forEach((sn: any) => {
     coordsMap.set(sn.id, {
       x: Math.round(sn.x * 10) / 10,
       y: Math.round(sn.y * 10) / 10,
-      z: Math.round(sn.z * 10) / 10
+      z: Math.round(sn.z * 10) / 10,
     });
   });
 
@@ -98,7 +102,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     // 3. Process Nodes
     const nodes = nodesRes.records.map(rec => {
       const group = rec.get('group');
-      const battleCount = rec.get('battleCount').toNumber();
+      const battleCount = toJsNumberOrZero(rec.get('battleCount'));
       let val = 1;
 
       if (group === 'Emcee') {
@@ -107,45 +111,44 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
         val = 4 + (battleCount * 0.4); // Teams are slightly larger structural hubs
       }
 
-      const rawViews = rec.get('total_views');
       return {
         id: rec.get('id'),
         group,
         name: rec.get('name'),
         hometown: rec.get('hometown') || null,
-        total_views: rawViews != null ? (rawViews.toNumber ? rawViews.toNumber() : Number(rawViews)) : null,
+        total_views: toJsNumber(rec.get('total_views')),
         avatar_url: rec.get('avatar_url') || null,
         bio: rec.get('bio') || null,
-        val
+        val,
       };
     });
 
     // 4. Process Links
     const links = linksRes.records.map(rec => {
-      const yearRaw = rec.get('year');
-      const viewRaw = rec.get('view_count');
       const leaguesRaw = rec.get('leagues');
       return {
         source: rec.get('source'),
         target: rec.get('target'),
         type: rec.get('type'), // Will be 'DEFEATED', 'BATTLED', 'ATTENDED', or 'MEMBER_OF'
-        year: yearRaw ? (yearRaw.toNumber ? yearRaw.toNumber() : Number(yearRaw)) : null,
+        year: toJsNumber(rec.get('year')),
         match_type: rec.get('match_type') || null,
         match_format: rec.get('match_format') || null,
         battle_name: rec.get('battle_name') || null,
-        view_count: viewRaw != null ? (viewRaw.toNumber ? viewRaw.toNumber() : Number(viewRaw)) : null,
+        view_count: toJsNumber(rec.get('view_count')),
         event_name: rec.get('event_name') || null,
         battle_id: rec.get('battle_id') || null,
         winner: rec.get('winner') || null,
-        leagues: Array.isArray(leaguesRaw) ? leaguesRaw.filter((v): v is string => typeof v === 'string' && v.length > 0) : []
+        leagues: Array.isArray(leaguesRaw)
+          ? leaguesRaw.filter((v): v is string => typeof v === 'string' && v.length > 0)
+          : [],
       };
     });
 
     let finalNodes = nodes;
     try {
       finalNodes = precompute3DLayout(nodes, links);
-    } catch (e: any) {
-      console.warn('Precomputing 3D layout failed, falling back:', e?.message || e);
+    } catch (e: unknown) {
+      console.warn('Precomputing 3D layout failed, falling back:', e instanceof Error ? e.message : e);
     }
 
     const payload = { nodes: finalNodes, links };

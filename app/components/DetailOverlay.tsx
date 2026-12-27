@@ -23,9 +23,9 @@ import {
   renderStyledName,
   stripMarkdown,
 } from '../utils/helpers';
-import { getTeamNodeColor } from '../utils/geometries';
+import { getTeamNodeColor } from '../utils/graphPalette';
 import { getLeagueColor } from '../utils/leagues';
-import { GraphNode, GraphLink } from '../hooks/useGraphData';
+import { GraphNode, GraphLink } from '../types/graph';
 
 const CONNECTION_BADGES: Record<string, { label: string; icon: React.ReactNode }> = {
   DEFEATED: {

@@ -1,4 +1,5 @@
-import { GraphLink, GraphNode } from '../hooks/useGraphData';
+import { GraphLink, GraphNode } from '../types/graph';
+import { getEndpointId } from './graph';
 
 export interface Vec3 {
   x: number;
@@ -40,12 +41,6 @@ function normalizeVec3(v: Vec3): Vec3 {
 }
 
 export const INITIAL_CLUSTER_CAMERA_DIR: Vec3 = normalizeVec3(DEFAULT_DIR_RAW);
-
-function getEndpointId(endpoint: string | { id?: string } | null | undefined): string | null {
-  if (!endpoint) return null;
-  if (typeof endpoint === 'string') return endpoint;
-  return typeof endpoint.id === 'string' ? endpoint.id : null;
-}
 
 /**
  * Computes an aspect-aware camera position and lookAt target centered on the

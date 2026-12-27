@@ -2,7 +2,9 @@
 
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { Scan, TriangleExclamationPoint } from 'lucide-react';
-import { useGraphData, GraphData, GraphNode } from './hooks/useGraphData';
+import { useGraphData } from './hooks/useGraphData';
+import { GraphData, GraphNode } from './types/graph';
+import { collectNodeNeighborhood } from './utils/graph';
 import { useGraphConfig } from './hooks/useGraphConfig';
 import { ALL_MATCH_FORMATS } from './utils/helpers';
 import {
@@ -34,9 +36,6 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   const [selectedLink, setSelectedLink] = useState<any | null>(null);
   const [isCameraLocked, setIsCameraLocked] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [hoveredLink, setHoveredLink] = useState<any | null>(null);
   const [isSceneReady, setIsSceneReady] = useState<boolean>(false);
 
   // Coordinated overlay sheet state (ensures at most one mobile sheet/overlay is open at once)
@@ -80,8 +79,6 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   }, []);
 
   const clearSelection = useCallback(() => {
-    setHoveredNodeId(null);
-    setHoveredLink(null);
     setSelectedNodeId(null);
     setSelectedLink(null);
     setIsCameraLocked(true);
@@ -294,6 +291,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     availableYears,
     availableMatchTypes,
     displayData,
+    nodeById,
     nodeStats,
     filteredEmceesList,
     visibleStats,
@@ -397,69 +395,16 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         setSelectedLink(null);
         setIsCameraLocked(true);
         if (fgRef.current && node.x !== undefined && node.y !== undefined && node.z !== undefined) {
-          // Find all neighbor nodes
-          const directNeighbors = new Set<string>();
-          const battleHubs = new Set<string>();
-          const teamIds = new Set<string>();
-
-          // First pass: find direct neighbors
-          displayData.links.forEach((l) => {
-            const sId = typeof l.source === 'object' ? l.source.id : l.source;
-            const tId = typeof l.target === 'object' ? l.target.id : l.target;
-
-            if (sId === node.id) {
-              directNeighbors.add(tId);
-              const targetGroup = displayData.nodes.find((n) => n.id === tId)?.group;
-              if (targetGroup === 'Battle') battleHubs.add(tId);
-              if (targetGroup === 'Team' && l.type === 'MEMBER_OF') teamIds.add(tId);
-            } else if (tId === node.id) {
-              directNeighbors.add(sId);
-              const sourceGroup = displayData.nodes.find((n) => n.id === sId)?.group;
-              if (sourceGroup === 'Battle') battleHubs.add(sId);
-              if (sourceGroup === 'Team' && l.type === 'MEMBER_OF') teamIds.add(tId);
-            }
-          });
-
-          // Second pass: if the selected node belongs to Teams, add the Teams' battles and opponent nodes
-          if (teamIds.size > 0) {
-            displayData.links.forEach((l) => {
-              if (l.type === 'MEMBER_OF') return;
-
-              const sId = typeof l.source === 'object' ? l.source.id : l.source;
-              const tId = typeof l.target === 'object' ? l.target.id : l.target;
-
-              if (teamIds.has(sId)) {
-                directNeighbors.add(tId);
-                if (displayData.nodes.find((n) => n.id === tId)?.group === 'Battle') battleHubs.add(tId);
-              } else if (teamIds.has(tId)) {
-                directNeighbors.add(sId);
-                if (displayData.nodes.find((n) => n.id === sId)?.group === 'Battle') battleHubs.add(sId);
-              }
-            });
-          }
-
-          // Third pass: find participants of the Battle Hubs
-          if (battleHubs.size > 0) {
-            displayData.links.forEach((l) => {
-              const sId = typeof l.source === 'object' ? l.source.id : l.source;
-              const tId = typeof l.target === 'object' ? l.target.id : l.target;
-
-              if (battleHubs.has(sId)) directNeighbors.add(tId);
-              else if (battleHubs.has(tId)) directNeighbors.add(sId);
-            });
-          }
-
-          const neighbors = Array.from(directNeighbors)
-            .map((id) => displayData.nodes.find((n) => n.id === id))
-            .filter((n): n is GraphNode => Boolean(n));
+          const { neighborIds } = collectNodeNeighborhood(node.id, nodeById, displayData.links);
 
           const targetX = node.x;
           const targetY = node.y;
           const targetZ = node.z;
 
           let maxDistSq = 0;
-          neighbors.forEach((n) => {
-            if (n.x !== undefined && n.y !== undefined && n.z !== undefined) {
+          neighborIds.forEach((id) => {
+            const n = nodeById.get(id);
+            if (n && n.x !== undefined && n.y !== undefined && n.z !== undefined) {
               const dx = n.x - targetX;
               const dy = n.y - targetY;
               const dz = n.z - targetZ;
@@ -499,7 +444,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         }
       }
     },
-    [selectedNodeId, displayData, markCameraTransition, closeTransientSheets]
+    [selectedNodeId, displayData.links, nodeById, markCameraTransition, closeTransientSheets]
   );
 
   const hasActiveDetailSheet = Boolean(selectedNode || selectedLink);
@@ -628,8 +573,6 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         displayData={displayData}
         selectedNodeId={selectedNodeId}
         selectedLink={selectedLink}
-        hoveredNodeId={hoveredNodeId}
-        hoveredLink={hoveredLink}
         showLabels={config.showLabels}
         showNeighborLabels={config.showNeighborLabels}
         sizeBasis={config.sizeBasis}
@@ -650,8 +593,6 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         isCameraLocked={isCameraLocked}
         showBackgroundLinks={config.showBackgroundLinks}
         handleSearchSelect={handleSearchSelect}
-        setHoveredNodeId={setHoveredNodeId}
-        setHoveredLink={setHoveredLink}
         setSelectedNodeId={setSelectedNodeId}
         setSelectedLink={handleSetSelectedLink}
       />

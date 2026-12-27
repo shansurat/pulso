@@ -51,3 +51,21 @@ export function getNeo4jSession(mode: 'READ' | 'WRITE' = 'WRITE'): Session {
     ...(database ? { database } : {}),
   });
 }
+
+export function toJsNumber(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value === 'number') return Number.isNaN(value) ? null : value;
+  if (
+    typeof value === 'object' &&
+    'toNumber' in value &&
+    typeof (value as { toNumber: () => number }).toNumber === 'function'
+  ) {
+    return (value as { toNumber: () => number }).toNumber();
+  }
+  const parsed = Number(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+export function toJsNumberOrZero(value: unknown): number {
+  return toJsNumber(value) ?? 0;
+}

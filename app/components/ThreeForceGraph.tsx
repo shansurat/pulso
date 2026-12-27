@@ -1,9 +1,15 @@
-import React, { useRef, useEffect, useCallback, useMemo } from 'react';
+import React, { useRef, useEffect, useCallback, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
-import { formatSeparators, formatViews, renderStyledName } from '../utils/helpers';
+import {
+  MATCH_FORMAT_LABELS,
+  formatSeparators,
+  formatViews,
+  renderStyledName,
+} from '../utils/helpers';
 import { getLeagueColor, hexToRgba } from '../utils/leagues';
+import { getTeamNodeColor } from '../utils/graphPalette';
 import {
   DUO_HALF_SEPARATION,
   DUO_LOBE_RADIUS,
@@ -11,29 +17,23 @@ import {
   PENTAMER_LOBE_RADIUS,
   TRIO_LOBE_CENTERS,
   TRIO_LOBE_RADIUS,
-  createDuoMoleculeGeometry,
-  createPentamerMoleculeGeometry,
-  createTrioMoleculeGeometry,
-  getTeamNodeColor,
+  getDuoMoleculeGeometry,
+  getPentamerMoleculeGeometry,
+  getSharedDodecahedronGeometry,
+  getSharedOctahedronGeometry,
+  getSharedSphereGeometry,
+  getTrioMoleculeGeometry,
 } from '../utils/geometries';
 import {
   INITIAL_CLUSTER_CAMERA_DIR,
   computeClusterCameraTarget,
 } from '../utils/clusterFraming';
-import { GraphNode, GraphLink } from '../hooks/useGraphData';
+import { GraphNode, GraphLink } from '../types/graph';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
   ssr: false,
   loading: () => <div className="absolute inset-0 bg-black" />,
 });
-
-// Cache & reuse geometries globally to save CPU cycles and GC pauses
-const SHARED_SPHERE_GEOMETRY = new THREE.SphereGeometry(1, 16, 16);
-const SHARED_OCTAHEDRON_GEOMETRY = new THREE.OctahedronGeometry(1);
-const SHARED_DODECAHEDRON_GEOMETRY = new THREE.DodecahedronGeometry(1);
-const SHARED_DUO_MOLECULE_GEOMETRY = createDuoMoleculeGeometry();
-const SHARED_TRIO_MOLECULE_GEOMETRY = createTrioMoleculeGeometry();
-const SHARED_PENTAMER_MOLECULE_GEOMETRY = createPentamerMoleculeGeometry();
 
 const BATTLE_NODE_COLOR = '#eab308';
 const BATTLE_NODE_EMISSIVE = '#713f12';
@@ -232,16 +232,6 @@ const getWinRateColor = (rate: number) => {
   return `hsl(${Math.round(h)}, ${Math.round(s)}%, ${Math.round(l)}%)`;
 };
 
-const FORMAT_LABELS: Record<string, string> = {
-  '1v1': '1v1',
-  '2v2': '2v2',
-  '3v3': '3v3',
-  '5v5': '5v5',
-  '3way': '3-Way',
-  royal_rumble: 'Royal Rumble',
-  handicap: 'Handicap',
-};
-
 interface ThreeForceGraphProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   fgRef: React.RefObject<any>;
@@ -250,8 +240,6 @@ interface ThreeForceGraphProps {
   selectedNodeId: string | null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   selectedLink: any | null;
-  hoveredNodeId: string | null;
-  hoveredLink: any | null;
   showLabels: boolean;
   showNeighborLabels: boolean;
   sizeBasis: 'battles' | 'views';
@@ -268,13 +256,12 @@ interface ThreeForceGraphProps {
   onEngineSettled?: () => void;
   nodeStats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }>;
   highlightNodes: Set<string>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   highlightLinks: Set<any>;
   isCameraLocked: boolean;
   showBackgroundLinks: boolean;
-  handleSearchSelect: (node: any) => void;
-  setHoveredNodeId: (id: string | null) => void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  setHoveredLink: (link: any | null) => void;
+  handleSearchSelect: (node: any) => void;
   setSelectedNodeId: (id: string | null) => void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   setSelectedLink: (link: any | null) => void;
@@ -286,8 +273,6 @@ function ThreeForceGraphComponent({
   displayData,
   selectedNodeId,
   selectedLink,
-  hoveredNodeId,
-  hoveredLink,
   showLabels,
   showNeighborLabels,
   sizeBasis,
@@ -308,11 +293,43 @@ function ThreeForceGraphComponent({
   isCameraLocked,
   showBackgroundLinks,
   handleSearchSelect,
-  setHoveredNodeId,
-  setHoveredLink,
   setSelectedNodeId,
   setSelectedLink,
 }: ThreeForceGraphProps) {
+  // Scope hover state to the current displayData instance so filter changes auto-reset without setState in useEffect
+  const [hoveredNodeState, setHoveredNodeState] = useState<{
+    data: typeof displayData;
+    id: string;
+  } | null>(null);
+  const [hoveredLinkState, setHoveredLinkState] = useState<{
+    data: typeof displayData;
+    link: GraphLink;
+  } | null>(null);
+
+  const hoveredNodeId = hoveredNodeState?.data === displayData ? hoveredNodeState.id : null;
+  const hoveredLink = hoveredLinkState?.data === displayData ? hoveredLinkState.link : null;
+
+  const setHoveredNodeId = useCallback(
+    (id: string | null) => {
+      setHoveredNodeState((prev) => {
+        if (id === null) return null;
+        if (prev && prev.data === displayData && prev.id === id) return prev;
+        return { data: displayData, id };
+      });
+    },
+    [displayData]
+  );
+
+  const setHoveredLink = useCallback(
+    (link: GraphLink | null) => {
+      setHoveredLinkState((prev) => {
+        if (link === null) return null;
+        if (prev && prev.data === displayData && prev.link === link) return prev;
+        return { data: displayData, link };
+      });
+    },
+    [displayData]
+  );
 
   // Pre-calculate top anchor nodes (legends/veterans) for Level of Detail (LOD) label rendering
   const topAnchorNodeIds = useMemo(() => {
@@ -446,7 +463,6 @@ function ThreeForceGraphComponent({
       const state = graphState.current;
       const camPos = camera.position;
       const camQuat = camera.quaternion;
-      const VIS_DIST_SQ = 1100 * 1100; // Increased visibility threshold from 650
 
       let needsNextFrame = false;
 
@@ -945,7 +961,6 @@ function ThreeForceGraphComponent({
         const distance = Math.max(10, camPos.distanceTo(obj.position));
         const nodeHeight = getNodeDirectionalExtent(mesh, SPRITE_CAM_UP, targetScale);
         let targetVisible = false;
-        let tgtColor = '#e5e5e5';
         let tgtHeight = 5.5;
         let targetY = nodeHeight + 3.5;
         let targetOpacity = 0.7;
@@ -960,7 +975,6 @@ function ThreeForceGraphComponent({
             if (distance > 1500) distanceOpacity = Math.max(0, 1.0 - (distance - 1500) / 500);
 
             targetVisible = distanceOpacity > 0;
-            tgtColor = '#ffffff';
             tgtHeight = 8.0 * constantScreenScale;
             targetY = nodeHeight + (4.5 * constantScreenScale);
             targetOpacity = distanceOpacity;
@@ -976,7 +990,6 @@ function ThreeForceGraphComponent({
               }
 
               targetVisible = distanceOpacity > 0;
-              tgtColor = '#ffffff';
               tgtHeight = 5.5 * constantScreenScale;
               targetY = nodeHeight + (3.5 * constantScreenScale);
               targetOpacity = state.hoveredNodeId === node.id ? 1.0 : (0.85 * distanceOpacity);
@@ -1436,12 +1449,12 @@ function ThreeForceGraphComponent({
             : memberCount >= 5
               ? 'pentamer'
               : undefined;
-    let geometry: THREE.BufferGeometry = SHARED_SPHERE_GEOMETRY;
+    let geometry: THREE.BufferGeometry = getSharedSphereGeometry();
     let color = '#a3a3a3';
     let material: THREE.Material;
 
     if (node.group === 'Battle') {
-      geometry = SHARED_OCTAHEDRON_GEOMETRY;
+      geometry = getSharedOctahedronGeometry();
       color = BATTLE_NODE_COLOR;
       material = new THREE.MeshLambertMaterial({
         color,
@@ -1453,12 +1466,12 @@ function ThreeForceGraphComponent({
     } else if (node.group === 'Team') {
       geometry =
         nodeShape === 'duo'
-          ? SHARED_DUO_MOLECULE_GEOMETRY
+          ? getDuoMoleculeGeometry()
           : nodeShape === 'trio'
-            ? SHARED_TRIO_MOLECULE_GEOMETRY
+            ? getTrioMoleculeGeometry()
             : nodeShape === 'pentamer'
-              ? SHARED_PENTAMER_MOLECULE_GEOMETRY
-              : SHARED_DODECAHEDRON_GEOMETRY;
+              ? getPentamerMoleculeGeometry()
+              : getSharedDodecahedronGeometry();
       color = getTeamNodeColor(memberCount);
       material = new THREE.MeshLambertMaterial({
         color,
@@ -1552,7 +1565,7 @@ function ThreeForceGraphComponent({
     }
     if (link.event_name) details.push(link.event_name);
     if (link.year) details.push(link.year);
-    if (link.match_format) details.push(FORMAT_LABELS[link.match_format] || link.match_format);
+    if (link.match_format) details.push(MATCH_FORMAT_LABELS[link.match_format] || link.match_format);
 
     const viewsText = link.view_count != null ? `${formatViews(link.view_count)} views` : '';
     const groupColor = link.type === 'BATTLED' ? '#a3a3a3' : '#b59210';

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Session } from 'neo4j-driver';
-import { getNeo4jSession, isNeo4jConfigured } from '@/lib/neo4j';
+import { getNeo4jSession, isNeo4jConfigured, toJsNumberOrZero as toJsNumber } from '@/lib/neo4j';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
 import { redis } from '@/lib/redis';
 import { invalidateFreshGraphCache } from '@/lib/graph-cache';
-import { fetchGraphDataForVisualization } from '@/app/actions';
+import { fetchGraphDataForVisualization } from '@/lib/graph-data';
 
 const SYNC_LOCK_KEY = 'pulso:neo4j_sync_lock';
 const SYNC_LOCK_TTL_SECONDS = 120;
@@ -167,20 +167,6 @@ function chunkArray<T>(items: T[], size: number): T[][] {
     chunks.push(items.slice(i, i + size));
   }
   return chunks;
-}
-
-function toJsNumber(value: unknown): number {
-  if (value == null) return 0;
-  if (typeof value === 'number') return value;
-  if (
-    typeof value === 'object' &&
-    'toNumber' in value &&
-    typeof (value as { toNumber: () => number }).toNumber === 'function'
-  ) {
-    return (value as { toNumber: () => number }).toNumber();
-  }
-  const n = Number(value);
-  return Number.isNaN(n) ? 0 : n;
 }
 
 function extractAvatarUrl(avatar: EmceeRow['avatar']): string | null {
