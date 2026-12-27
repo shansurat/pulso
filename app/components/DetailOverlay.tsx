@@ -84,7 +84,7 @@ function CardActions({
       <button
         type="button"
         onClick={onToggleLock}
-        className={`relative p-1.5 md:p-1 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${shadowClass} ${
+        className={`relative p-1.5 md:p-1 transition-colors cursor-pointer focus-visible:outline  focus-visible:outline-neutral-500 ${shadowClass} ${
           isCameraLocked
             ? 'text-white'
             : overImage
@@ -110,7 +110,7 @@ function CardActions({
       <button
         type="button"
         onClick={onClose}
-        className={`p-1.5 md:p-1 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${shadowClass} ${
+        className={`p-1.5 md:p-1 transition-colors cursor-pointer focus-visible:outline  focus-visible:outline-neutral-500 ${shadowClass} ${
           overImage
             ? 'text-white/70 hover:text-white'
             : 'text-neutral-500 hover:text-white'
@@ -859,7 +859,7 @@ export function DetailOverlay({
     <>
       {/* ==================== DESKTOP NODE DETAILS (md+) ==================== */}
       {selectedNode && !selectedLink && (
-        <div className="hidden md:block pulso-flip-scene absolute top-24 left-6 z-[60] w-[292px] pointer-events-none">
+        <div className="hidden md:block pulso-flip-scene absolute top-24 left-6 z-60  w-73 pointer-events-none">
           {selectedNode.group === 'Battle' ? (
             <div className="pointer-events-auto max-h-[calc(100dvh-10.5rem)] overflow-y-auto overscroll-contain custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl rounded-none">
               <div className="flex items-start justify-between gap-2 px-4 pt-4 pb-3 border-b border-neutral-800/70">
@@ -868,7 +868,7 @@ export function DetailOverlay({
                     <Swords className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-bold text-sm leading-snug text-white break-words">
+                    <h3 className="font-bold text-sm leading-snug text-white wrap-break-word">
                       {renderStyledName(selectedNode.name)}
                     </h3>
                     <span className="block mt-0.5 text-[9px] uppercase tracking-widest text-[#eab308] font-semibold">
@@ -912,11 +912,11 @@ export function DetailOverlay({
                     />
                     <div
                       aria-hidden="true"
-                      className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/65 via-black/20 to-transparent pointer-events-none"
+                      className="absolute inset-x-0 top-0 h-16 bg-linear-to-b from-black/65 via-black/20 to-transparent pointer-events-none"
                     />
                     <div
                       aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#0d0d0d] via-[#0d0d0d]/85 via-35% to-transparent pointer-events-none"
+                      className="absolute inset-x-0 bottom-0 h-28 bg-linear-to-t from-[#0d0d0d] via-[#0d0d0d]/85 via-35% to-transparent pointer-events-none"
                     />
                     <div className="absolute top-3 left-4 right-3 flex items-center justify-between gap-2">
                       <span className="text-[9px] uppercase tracking-widest font-semibold text-white/80 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
@@ -930,7 +930,7 @@ export function DetailOverlay({
                       />
                     </div>
                     <div className="absolute bottom-0 inset-x-0 px-4 pb-2">
-                      <h3 className="font-bold text-lg leading-tight tracking-tight text-white break-words">
+                      <h3 className="font-bold text-lg leading-tight tracking-tight text-white wrap-break-word">
                         {renderStyledName(selectedNode.name)}
                       </h3>
                       {subtitleParts.length > 0 && (
@@ -957,7 +957,7 @@ export function DetailOverlay({
                         )}
                       </div>
                       <div className="min-w-0">
-                        <h3 className="font-bold text-[15px] leading-snug text-white break-words">
+                        <h3 className="font-bold text-[15px] leading-snug text-white wrap-break-word">
                           {renderStyledName(selectedNode.name)}
                         </h3>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[9px] uppercase tracking-widest font-semibold">
@@ -1045,7 +1045,7 @@ export function DetailOverlay({
                       </div>
                     </div>
                     {activeStats.total > 0 && (
-                      <div className="mt-2.5 flex h-[2px] w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
+                      <div className="mt-2.5 flex h-0.5 w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
                         {activeStats.wins > 0 && (
                           <div
                             className="h-full bg-[#4ade80]"
@@ -1073,7 +1073,7 @@ export function DetailOverlay({
                   <button
                     type="button"
                     onClick={() => setFlippedNodeId(selectedNode.id)}
-                    className="group/flip w-full border-t border-neutral-800/70 px-4 py-2.5 flex items-center justify-between text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:bg-neutral-900/50 transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500"
+                    className="group/flip w-full border-t border-neutral-800/70 px-4 py-2.5 flex items-center justify-between text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:bg-neutral-900/50 transition-colors cursor-pointer focus-visible:outline  focus-visible:outline-neutral-500"
                   >
                     <span>{backTriggerLabel}</span>
                     <ArrowRight
@@ -1100,7 +1100,7 @@ export function DetailOverlay({
                     <button
                       type="button"
                       onClick={() => setFlippedNodeId(null)}
-                      className="group/back flex items-center gap-1.5 min-w-0 text-left text-xs font-semibold text-neutral-300 hover:text-white transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500"
+                      className="group/back flex items-center gap-1.5 min-w-0 text-left text-xs font-semibold text-neutral-300 hover:text-white transition-colors cursor-pointer focus-visible:outline  focus-visible:outline-neutral-500"
                     >
                       <ArrowLeft
                         className="w-3.5 h-3.5 text-neutral-500 group-hover/back:text-white group-hover/back:-translate-x-0.5 transition-all shrink-0"
@@ -1131,7 +1131,7 @@ export function DetailOverlay({
       {selectedNode && !selectedLink && (
         <div
           onWheel={(ev) => ev.stopPropagation()}
-          className="md:hidden fixed inset-x-0 bottom-0 z-[65] pointer-events-auto bg-[#0d0d0d] border-t border-neutral-800 text-neutral-200 shadow-2xl rounded-none flex flex-col max-h-[78dvh]"
+          className="md:hidden fixed inset-x-0 bottom-0 z-65 pointer-events-auto bg-[#0d0d0d] border-t border-neutral-800 text-neutral-200 shadow-2xl rounded-none flex flex-col max-h-[78dvh]"
         >
           {selectedNode.group === 'Battle' ? (
             <>
@@ -1149,7 +1149,7 @@ export function DetailOverlay({
                       <Swords className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="font-bold text-sm leading-snug text-white break-words">
+                      <h3 className="font-bold text-sm leading-snug text-white wrap-break-word">
                         {renderStyledName(selectedNode.name)}
                       </h3>
                       <span className="block mt-0.5 text-[9px] uppercase tracking-widest text-[#eab308] font-semibold">
@@ -1191,11 +1191,11 @@ export function DetailOverlay({
                   />
                   <div
                     aria-hidden="true"
-                    className="absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/70 via-black/25 to-transparent pointer-events-none"
+                    className="absolute inset-x-0 top-0 h-16 bg-linear-to-b from-black/70 via-black/25 to-transparent pointer-events-none"
                   />
                   <div
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0d0d0d] via-[#0d0d0d]/85 via-35% to-transparent pointer-events-none"
+                    className="absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-[#0d0d0d] via-[#0d0d0d]/85 via-35% to-transparent pointer-events-none"
                   />
                   <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                     <button
@@ -1215,7 +1215,7 @@ export function DetailOverlay({
                     />
                   </div>
                   <div className="absolute bottom-0 inset-x-0 px-4 pb-2">
-                    <h3 className="font-bold text-lg leading-tight tracking-tight text-white break-words">
+                    <h3 className="font-bold text-lg leading-tight tracking-tight text-white wrap-break-word">
                       {renderStyledName(selectedNode.name)}
                     </h3>
                     {subtitleParts.length > 0 && (
@@ -1310,7 +1310,7 @@ export function DetailOverlay({
                       </div>
                     </div>
                     {activeStats.total > 0 && (
-                      <div className="mt-2.5 flex h-[2px] w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
+                      <div className="mt-2.5 flex h-0.5 w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
                         {activeStats.wins > 0 && (
                           <div
                             className="h-full bg-[#4ade80]"
@@ -1447,7 +1447,7 @@ export function DetailOverlay({
                 </div>
 
                 {activeStats && activeStats.total > 0 && (
-                  <div className="mt-2 flex h-[2px] w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
+                  <div className="mt-2 flex h-0.5  w-full bg-neutral-900 overflow-hidden" aria-hidden="true">
                     {activeStats.wins > 0 && (
                       <div
                         className="h-full bg-[#4ade80]"
@@ -1487,7 +1487,7 @@ export function DetailOverlay({
 
       {/* ==================== DESKTOP LINK DETAILS (md+) ==================== */}
       {selectedLink && (
-        <div className="hidden md:block absolute top-24 left-6 z-[60] w-[292px] max-h-[calc(100dvh-10.5rem)] overflow-y-auto overscroll-contain custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl pointer-events-auto rounded-none">
+        <div className="hidden md:block absolute top-24 left-6 z-60 w-73 max-h-[calc(100dvh-10.5rem)] overflow-y-auto overscroll-contain custom-scrollbar bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 text-neutral-200 shadow-2xl pointer-events-auto rounded-none">
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-neutral-800/70">
             <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-semibold">
               Connection Details
@@ -1495,7 +1495,7 @@ export function DetailOverlay({
             <button
               type="button"
               onClick={() => setSelectedLink(null)}
-              className="p-1 text-neutral-500 hover:text-white transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500"
+              className="p-1 text-neutral-500 hover:text-white transition-colors cursor-pointer focus-visible:outline  focus-visible:outline-neutral-500"
               aria-label="Close connection details"
             >
               <X className="w-3.5 h-3.5" strokeWidth={1.9} aria-hidden="true" />
@@ -1509,7 +1509,7 @@ export function DetailOverlay({
       {selectedLink && (
         <div
           onWheel={(ev) => ev.stopPropagation()}
-          className="md:hidden fixed inset-x-0 bottom-0 z-[65] pointer-events-auto bg-[#0d0d0d] border-t border-neutral-800 text-neutral-200 shadow-2xl rounded-none flex flex-col max-h-[65dvh]"
+          className="md:hidden fixed inset-x-0 bottom-0 z-65 pointer-events-auto bg-[#0d0d0d] border-t border-neutral-800 text-neutral-200 shadow-2xl rounded-none flex flex-col max-h-[65dvh]"
         >
           <div
             onTouchStart={handleTouchStart}

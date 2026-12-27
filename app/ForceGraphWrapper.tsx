@@ -370,7 +370,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   if (!graphData || !graphData.nodes || graphData.nodes.length === 0) {
     return (
       <div className="w-full h-full relative bg-black font-sans">
-        <div className="absolute top-6 left-6 max-md:top-[max(1rem,env(safe-area-inset-top))] max-md:left-4 z-[55] select-none">
+        <div className="absolute top-6 left-6 max-md:top-[max(1rem,env(safe-area-inset-top))] max-md:left-4 z-55 select-none">
           <h1 className="text-lg font-bold text-[#EFEFEF] tracking-widest uppercase leading-none opacity-75">
             pulso
           </h1>
@@ -391,7 +391,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
   return (
     <div ref={containerRef} className="w-full h-full relative group font-sans">
       {/* Top-Left Brand Wordmark & Live Filtered Telemetry */}
-      <div className="absolute top-6 left-6 max-md:top-[max(1rem,env(safe-area-inset-top))] max-md:left-4 z-[55] pointer-events-none select-none max-md:max-w-[calc(100vw-11rem)]">
+      <div className="absolute top-6 left-6 max-md:top-[max(1rem,env(safe-area-inset-top))] max-md:left-4 z-55 pointer-events-none select-none max-md:max-w-[calc(100vw-11rem)]">
         <h1 className="text-lg max-md:text-base font-bold text-[#EFEFEF] tracking-widest uppercase leading-none opacity-80">
           pulso
         </h1>
@@ -464,7 +464,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
 
       {/* Bottom-Right Fit View / Re-center Control (hidden on mobile while detail sheet is open) */}
       <div
-        className={`absolute bottom-6 right-6 max-md:bottom-[max(1rem,env(safe-area-inset-bottom))] max-md:right-4 z-[55] pointer-events-auto ${
+        className={`absolute bottom-6 right-6 max-md:bottom-[max(1rem,env(safe-area-inset-bottom))] max-md:right-4 z-55 pointer-events-auto ${
           hasActiveDetailSheet ? 'max-md:hidden' : ''
         }`}
       >
@@ -473,7 +473,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
           onClick={handleFitView}
           title="Fit entire graph into view"
           aria-label="Fit entire graph into view"
-          className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-md:w-9 max-md:h-9 max-md:p-0 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:border-neutral-700 shadow-2xl rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500"
+          className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-md:w-9 max-md:h-9 max-md:p-0 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:border-neutral-700 shadow-2xl rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500"
         >
           <Scan className="w-3.5 h-3.5 max-md:w-4 max-md:h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
           <span className="max-md:hidden">Fit View</span>

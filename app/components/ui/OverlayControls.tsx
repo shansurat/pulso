@@ -43,7 +43,7 @@ export function ToggleSwitch({
         aria-label={ariaLabel ?? label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`relative w-7 h-3.5 rounded-none border p-0.5 transition-colors duration-150 shrink-0 focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${
+        className={`relative w-7 h-3.5 rounded-none border p-0.5 transition-colors duration-150 shrink-0 focus-visible:outline focus-visible:outline-neutral-500 ${
           disabled ? 'cursor-not-allowed' : 'cursor-pointer'
         } ${
           checked
@@ -98,7 +98,7 @@ export function SegmentedGrid<T extends string>({
             type="button"
             aria-pressed={isActive}
             onClick={() => onChange(opt.value)}
-            className={`text-[10px] uppercase tracking-wider font-semibold py-1 px-1.5 rounded-none truncate transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${
+            className={`text-[10px] uppercase tracking-wider font-semibold py-1 px-1.5 rounded-none truncate transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500 ${
               isActive
                 ? 'bg-neutral-800 text-white'
                 : 'text-neutral-500 hover:text-neutral-300 hover:bg-neutral-900/60'
@@ -161,7 +161,7 @@ export function CustomSelect({ label, value, options, onChange }: CustomSelectPr
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
-        className={`w-full flex items-center justify-between gap-1.5 bg-neutral-950 border text-xs py-1.5 px-2 rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${
+        className={`w-full flex items-center justify-between gap-1.5 bg-neutral-950 border text-xs py-1.5 px-2 rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500 ${
           isOpen
             ? 'border-neutral-600 text-white'
             : 'border-neutral-800 text-neutral-300 hover:border-neutral-700 hover:text-white'
@@ -181,7 +181,7 @@ export function CustomSelect({ label, value, options, onChange }: CustomSelectPr
         <div
           role="listbox"
           aria-label={label}
-          className="absolute left-0 right-0 mt-1 z-[80] bg-[#0d0d0d] border border-neutral-700 rounded-none py-1 shadow-2xl max-h-48 overflow-y-auto custom-scrollbar"
+          className="absolute left-0 right-0 mt-1 z-80 bg-[#0d0d0d] border border-neutral-700 rounded-none py-1 shadow-2xl max-h-48 overflow-y-auto custom-scrollbar"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;
@@ -230,7 +230,7 @@ export function CustomCheckbox({ checked, onChange, ariaLabel }: CustomCheckboxP
       />
       <span
         aria-hidden="true"
-        className={`w-3.5 h-3.5 rounded-none border flex items-center justify-center transition-colors peer-focus-visible:outline peer-focus-visible:outline-1 peer-focus-visible:outline-neutral-500 ${
+        className={`w-3.5 h-3.5 rounded-none border flex items-center justify-center transition-colors peer-focus-visible:outline peer-focus-visible:outline-neutral-500 ${
           checked
             ? 'bg-neutral-200 border-neutral-200 text-black'
             : 'bg-neutral-950 border-neutral-700 group-hover/item:border-neutral-500'

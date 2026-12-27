@@ -246,7 +246,7 @@ export function Legend({
   return (
     <>
       {/* Desktop Floating Collapsible Legend (md+) */}
-      <div className="hidden md:flex absolute bottom-6 left-6 z-[55] pointer-events-auto flex-col items-start">
+      <div className="hidden md:flex absolute bottom-6 left-6 z-55 pointer-events-auto flex-col items-start">
         {desktopOpen && (
           <div className="w-52 mb-1.5 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 p-3 shadow-2xl rounded-none">
             {legendContent}
@@ -258,7 +258,7 @@ export function Legend({
           onClick={() => setDesktopOpen((prev) => !prev)}
           aria-expanded={desktopOpen}
           aria-label="Toggle Map Legend"
-          className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:border-neutral-700 shadow-2xl rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:border-neutral-700 shadow-2xl rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500"
         >
           <Info className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
           <span>Legend</span>
@@ -274,7 +274,7 @@ export function Legend({
 
       {/* Mobile Legend Trigger Pill (< md, safe-area aware, hides when a detail sheet is open) */}
       {!hideMobileTrigger && (
-        <div className="md:hidden absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-[55] pointer-events-auto">
+        <div className="md:hidden absolute bottom-[max(1rem,env(safe-area-inset-bottom))] left-4 z-55 pointer-events-auto">
           <button
             type="button"
             onClick={() => onMobileOpenChange(!isMobileOpen)}
@@ -290,7 +290,7 @@ export function Legend({
 
       {/* Mobile Full-Width Legend Bottom Tray (< md) */}
       {isMobileOpen && (
-        <div className="md:hidden fixed inset-0 z-[70] pointer-events-auto">
+        <div className="md:hidden fixed inset-0 z-70 pointer-events-auto">
           <div
             aria-hidden="true"
             onClick={() => onMobileOpenChange(false)}

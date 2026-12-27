@@ -217,7 +217,7 @@ export function ControlDock({
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => toggleFormat(formatKey)}
-                className={`text-[11px] md:text-[10px] font-medium px-2.5 py-1.5 md:px-2 md:py-1 border rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${
+                className={`text-[11px] md:text-[10px] font-medium px-2.5 py-1.5 md:px-2 md:py-1 border rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500 ${
                   isActive
                     ? 'bg-neutral-800 border-neutral-600 text-white'
                     : 'bg-neutral-950 border-neutral-800/80 text-neutral-500 hover:text-neutral-300 hover:border-neutral-700'
@@ -549,7 +549,7 @@ export function ControlDock({
           </div>
         </div>
 
-        <div className="[@media(pointer:coarse)]:hidden">
+        <div className="pointer-coarse:hidden">
           <ToggleSwitch
             label="Cursor Parallax"
             checked={config.cursorParallax}
@@ -572,7 +572,7 @@ export function ControlDock({
     <>
       <div
         ref={containerRef}
-        className="absolute top-6 right-6 max-md:top-[max(1rem,env(safe-area-inset-top))] max-md:right-4 z-[62] pointer-events-auto flex flex-col items-end"
+        className="absolute top-6 right-6 max-md:top-[max(1rem,env(safe-area-inset-top))] max-md:right-4 z-62 pointer-events-auto flex flex-col items-end"
       >
         {/* Top-Right Single-Row Control Dock Bar (adds [🔍] Search trigger on mobile) */}
         <div className="flex items-center bg-[#0d0d0d]/95 backdrop-blur-md border border-neutral-800 shadow-2xl rounded-none">
@@ -580,7 +580,7 @@ export function ControlDock({
             type="button"
             onClick={onOpenMobileSearch}
             aria-label="Open Search"
-            className="md:hidden flex items-center justify-center w-9 h-9 text-neutral-400 hover:bg-neutral-900 hover:text-white transition-colors cursor-pointer border-r border-neutral-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500"
+            className="md:hidden flex items-center justify-center w-9 h-9 text-neutral-400 hover:bg-neutral-900 hover:text-white transition-colors cursor-pointer border-r border-neutral-800 focus-visible:outline focus-visible:outline-neutral-500"
           >
             <Search className="w-4 h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
           </button>
@@ -590,7 +590,7 @@ export function ControlDock({
             onClick={() => toggleTab('filters')}
             aria-expanded={activeTab === 'filters'}
             aria-label="Toggle Data Filters"
-            className={`flex items-center justify-center gap-1.5 px-3 py-2 max-md:min-w-9 max-md:h-9 max-md:px-2.5 text-[10px] uppercase tracking-wider font-semibold transition-colors cursor-pointer border-r border-neutral-800 focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${
+            className={`flex items-center justify-center gap-1.5 px-3 py-2 max-md:min-w-9 max-md:h-9 max-md:px-2.5 text-[10px] uppercase tracking-wider font-semibold transition-colors cursor-pointer border-r border-neutral-800 focus-visible:outline focus-visible:outline-neutral-500 ${
               activeTab === 'filters'
                 ? 'bg-neutral-800 text-white'
                 : activeFilterCount > 0
@@ -612,7 +612,7 @@ export function ControlDock({
             onClick={() => toggleTab('display')}
             aria-expanded={activeTab === 'display'}
             aria-label="Toggle Display Config"
-            className={`flex items-center justify-center gap-1.5 px-3 py-2 max-md:min-w-9 max-md:h-9 max-md:px-2.5 text-[10px] uppercase tracking-wider font-semibold transition-colors cursor-pointer focus-visible:outline focus-visible:outline-1 focus-visible:outline-neutral-500 ${
+            className={`flex items-center justify-center gap-1.5 px-3 py-2 max-md:min-w-9 max-md:h-9 max-md:px-2.5 text-[10px] uppercase tracking-wider font-semibold transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500 ${
               activeTab === 'display'
                 ? 'bg-neutral-800 text-white'
                 : isConfigModified
@@ -667,7 +667,7 @@ export function ControlDock({
 
       {/* Mobile Full-Width Bottom Sheet (< md) */}
       {activeTab && (
-        <div className="md:hidden fixed inset-0 z-[70] pointer-events-auto">
+        <div className="md:hidden fixed inset-0 z-70 pointer-events-auto">
           <div
             aria-hidden="true"
             onClick={() => onChangeTab(null)}

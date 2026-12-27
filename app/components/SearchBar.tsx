@@ -248,7 +248,7 @@ export function SearchBar({
       {/* Desktop Command Search Bar (md+) */}
       <div
         ref={desktopContainerRef}
-        className="hidden md:block absolute top-6 left-1/2 -translate-x-1/2 w-96 z-[65] pointer-events-auto"
+        className="hidden md:block absolute top-6 left-1/2 -translate-x-1/2 w-96 z-65 pointer-events-auto"
       >
         <div className="relative">
           <div
@@ -324,7 +324,7 @@ export function SearchBar({
 
       {/* Mobile Expandable Full-Width Search Overlay (< md) */}
       {isMobileOpen && (
-        <div className="md:hidden fixed inset-0 z-[70] pointer-events-auto">
+        <div className="md:hidden fixed inset-0 z-70 pointer-events-auto">
           {/* Tap-to-dismiss scrim */}
           <div
             aria-hidden="true"
