@@ -11,6 +11,21 @@ export const PENTAMER_EQ_RADIUS = 0.76;
 export const PENTAMER_AXIAL_Z = PENTAMER_EQ_RADIUS * Math.SQRT2;
 
 const SQRT3 = Math.sqrt(3);
+
+function dedupePolygonVertices(poly: THREE.Vector3[]): THREE.Vector3[] {
+  const deduped: THREE.Vector3[] = [];
+  for (let k = 0; k < poly.length; k++) {
+    const p = poly[k];
+    const prev = deduped[deduped.length - 1];
+    if (!prev || prev.distanceToSquared(p) > 1e-12) {
+      deduped.push(p);
+    }
+  }
+  if (deduped.length > 1 && deduped[0].distanceToSquared(deduped[deduped.length - 1]) <= 1e-12) {
+    deduped.pop();
+  }
+  return deduped;
+}
 export const TRIO_LOBE_CENTERS: readonly THREE.Vector3[] = [
   new THREE.Vector3(TRIO_RING_RADIUS, 0, 0),
   new THREE.Vector3(-TRIO_RING_RADIUS / 2, (TRIO_RING_RADIUS * SQRT3) / 2, 0),
@@ -242,17 +257,7 @@ export function createTrioMoleculeGeometry(
     }
 
     // Remove duplicate consecutive vertices created when a vertex sits directly on plane 1
-    const deduped: THREE.Vector3[] = [];
-    for (let k = 0; k < poly.length; k++) {
-      const p = poly[k];
-      const prev = deduped[deduped.length - 1];
-      if (!prev || prev.distanceToSquared(p) > 1e-12) {
-        deduped.push(p);
-      }
-    }
-    if (deduped.length > 1 && deduped[0].distanceToSquared(deduped[deduped.length - 1]) <= 1e-12) {
-      deduped.pop();
-    }
+    const deduped = dedupePolygonVertices(poly);
 
     if (deduped.length < 3) continue;
 
@@ -517,20 +522,9 @@ export function createPentamerMoleculeGeometry(
       if (poly.length < 3) continue;
 
       // Project cut boundary vertices onto exact circle arcs / triple junctions and deduplicate
-      const projectedPoly: THREE.Vector3[] = [];
-      for (let k = 0; k < poly.length; k++) {
-        const p = projectBoundaryVertex(poly[k], ci, planes);
-        const prev = projectedPoly[projectedPoly.length - 1];
-        if (!prev || prev.distanceToSquared(p) > 1e-12) {
-          projectedPoly.push(p);
-        }
-      }
-      if (
-        projectedPoly.length > 1 &&
-        projectedPoly[0].distanceToSquared(projectedPoly[projectedPoly.length - 1]) <= 1e-12
-      ) {
-        projectedPoly.pop();
-      }
+      const projectedPoly = dedupePolygonVertices(
+        poly.map((p) => projectBoundaryVertex(p, ci, planes))
+      );
 
       if (projectedPoly.length < 3) continue;
 

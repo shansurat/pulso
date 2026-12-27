@@ -1,0 +1,279 @@
+import * as THREE from 'three';
+import { getLeagueColor, hexToRgba } from '../../utils/leagues';
+import { getTeamNodeColor } from '../../utils/graphPalette';
+import { getEndpointId } from '../../utils/graph';
+import {
+  DUO_HALF_SEPARATION,
+  DUO_LOBE_RADIUS,
+  PENTAMER_LOBE_CENTERS,
+  PENTAMER_LOBE_RADIUS,
+  TRIO_LOBE_CENTERS,
+  TRIO_LOBE_RADIUS,
+} from '../../utils/geometries';
+import type { GraphLink, GraphNode } from '../../types/graph';
+import type { GraphFrameState, NodeShape } from './types';
+
+export const BATTLE_NODE_COLOR = '#eab308';
+export const BATTLE_NODE_EMISSIVE = '#713f12';
+export const BATTLE_NODE_EMISSIVE_INTENSITY = 0.35;
+
+const BATTLE_SCALE_3WAY = 4.5;
+const BATTLE_SCALE_RUMBLE = 5.2;
+const BATTLE_VIEWS_SCALE_MIN = 4.0;
+const BATTLE_VIEWS_SCALE_SPAN = 3.5;
+const BATTLE_VIEWS_SCALE_MAX = 7.5;
+const BATTLE_VIEWS_REF = 6_000_000;
+
+const TEAM_SCALE_MIN = 2.6;
+const TEAM_SCALE_BASE = 2.0;
+const TEAM_SCALE_SPAN = 5.5;
+const TEAM_SCALE_MAX = 7.5;
+const TEAM_BATTLES_REF = 8;
+const TEAM_VIEWS_REF = 100_000_000;
+
+const TRIO_SCALE_MULT = 1.35;
+const TRIO_SCALE_MIN = 4.6;
+const TRIO_SCALE_MAX = 8.2;
+
+const SQUAD_SCALE_MULT = 1.65;
+const SQUAD_SCALE_MIN = 5.8;
+const SQUAD_SCALE_MAX = 9.0;
+
+const ADAPTIVE_DEGREE_PIVOT = 10;
+const ADAPTIVE_DEGREE_EXPONENT = 0.42;
+const ADAPTIVE_THICKNESS_MIN = 0.42;
+const ADAPTIVE_THICKNESS_MAX = 1.75;
+
+const DUO_WORLD_AXIS = new THREE.Vector3();
+const INV_QUAT = new THREE.Quaternion();
+const LOCAL_DIR = new THREE.Vector3();
+
+export function computeNodeTargetScale(
+  node: Pick<GraphNode, 'group' | 'total_views' | 'battleCount' | 'memberIds' | 'match_format'>,
+  sizeBasis: 'battles' | 'views'
+): number {
+  if (node.group === 'Battle') {
+    if (sizeBasis === 'views') {
+      const views = Math.max(0, node.total_views ?? 0);
+      const scaled =
+        BATTLE_VIEWS_SCALE_MIN +
+        Math.pow(views / BATTLE_VIEWS_REF, 0.4) * BATTLE_VIEWS_SCALE_SPAN;
+      return Math.max(BATTLE_VIEWS_SCALE_MIN, Math.min(BATTLE_VIEWS_SCALE_MAX, scaled));
+    }
+    return node.match_format === '3way' ? BATTLE_SCALE_3WAY : BATTLE_SCALE_RUMBLE;
+  }
+
+  if (node.group === 'Team') {
+    let baseScale: number;
+    if (sizeBasis === 'views') {
+      const views = Math.max(0, node.total_views ?? 0);
+      baseScale = TEAM_SCALE_BASE + Math.pow(views / TEAM_VIEWS_REF, 0.4) * TEAM_SCALE_SPAN;
+    } else {
+      const battles = Math.max(0, node.battleCount ?? 0);
+      baseScale = TEAM_SCALE_BASE + Math.pow(battles / TEAM_BATTLES_REF, 0.65) * TEAM_SCALE_SPAN;
+    }
+
+    const memberCount = node.memberIds?.length ?? 2;
+    if (memberCount >= 4) {
+      return Math.max(SQUAD_SCALE_MIN, Math.min(SQUAD_SCALE_MAX, baseScale * SQUAD_SCALE_MULT));
+    }
+    if (memberCount === 3) {
+      return Math.max(TRIO_SCALE_MIN, Math.min(TRIO_SCALE_MAX, baseScale * TRIO_SCALE_MULT));
+    }
+    return Math.max(TEAM_SCALE_MIN, Math.min(TEAM_SCALE_MAX, baseScale));
+  }
+
+  if (sizeBasis === 'views') {
+    const views = Math.max(0, node.total_views ?? 0);
+    // Map 0 to 300M views on a steeper curve up to size 12.0 to make differences more obvious
+    return Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(views / 300_000_000, 0.4) * 11.0));
+  }
+  const battles = Math.max(0, node.battleCount ?? 0);
+  // Map 0 to 40 battles on a steeper curve up to size 12.0 to make differences more obvious
+  return Math.max(1.0, Math.min(12.0, 1.0 + Math.pow(battles / 40, 0.6) * 11.0));
+}
+
+export function getNodeDirectionalExtent(
+  mesh: THREE.Mesh,
+  shape: NodeShape | undefined,
+  worldDir: THREE.Vector3,
+  scaleOverride?: number
+): number {
+  const scale = scaleOverride ?? (mesh.scale.x || 1);
+  if (shape === 'octahedron') {
+    INV_QUAT.copy(mesh.quaternion).invert();
+    LOCAL_DIR.copy(worldDir).applyQuaternion(INV_QUAT);
+    return Math.max(Math.abs(LOCAL_DIR.x), Math.abs(LOCAL_DIR.y), Math.abs(LOCAL_DIR.z)) * scale;
+  }
+  if (shape === 'duo') {
+    DUO_WORLD_AXIS.set(1, 0, 0).applyQuaternion(mesh.quaternion);
+    return (DUO_HALF_SEPARATION * Math.abs(DUO_WORLD_AXIS.dot(worldDir)) + DUO_LOBE_RADIUS) * scale;
+  }
+  if (shape === 'trio' || shape === 'pentamer') {
+    const centers = shape === 'trio' ? TRIO_LOBE_CENTERS : PENTAMER_LOBE_CENTERS;
+    const lobeRadius = shape === 'trio' ? TRIO_LOBE_RADIUS : PENTAMER_LOBE_RADIUS;
+    INV_QUAT.copy(mesh.quaternion).invert();
+    LOCAL_DIR.copy(worldDir).applyQuaternion(INV_QUAT);
+    let maxProj = -Infinity;
+    for (let i = 0; i < centers.length; i++) {
+      const proj = centers[i].dot(LOCAL_DIR);
+      if (proj > maxProj) maxProj = proj;
+    }
+    return (maxProj + lobeRadius) * scale;
+  }
+  return scale;
+}
+
+function interpolateHex(hex1: string, hex2: string, t: number): string {
+  const r1 = parseInt(hex1.slice(1, 3), 16);
+  const g1 = parseInt(hex1.slice(3, 5), 16);
+  const b1 = parseInt(hex1.slice(5, 7), 16);
+  const r2 = parseInt(hex2.slice(1, 3), 16);
+  const g2 = parseInt(hex2.slice(3, 5), 16);
+  const b2 = parseInt(hex2.slice(5, 7), 16);
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const b = Math.round(b1 + (b2 - b1) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+export function getViewsColor(views: number): string {
+  // Power curve spreads colors out because view counts are heavily right-skewed
+  const t = Math.min(1, Math.pow(views / 150_000_000, 0.4));
+  if (t < 0.5) {
+    return interpolateHex('#38bdf8', '#eab308', t * 2);
+  }
+  return interpolateHex('#eab308', '#f43f5e', (t - 0.5) * 2);
+}
+
+export function getBattlesColor(battles: number): string {
+  const t = Math.min(1, Math.pow(battles / 40, 0.6));
+  if (t < 0.5) {
+    return interpolateHex('#38bdf8', '#eab308', t * 2);
+  }
+  return interpolateHex('#eab308', '#f43f5e', (t - 0.5) * 2);
+}
+
+export function getWinRateColor(rate: number): string {
+  let h: number;
+  let s: number;
+  let l: number;
+  if (rate < 0.5) {
+    const t = rate / 0.5;
+    h = t * 40;
+    s = 75;
+    l = 60 - t * 5;
+  } else {
+    const t = (rate - 0.5) / 0.5;
+    h = 40 + t * 105;
+    s = 75 - t * 10;
+    l = 55;
+  }
+  return `hsl(${Math.round(h)}, ${Math.round(s)}%, ${Math.round(l)}%)`;
+}
+
+export function resolveNodeColor(
+  node: GraphNode,
+  state: Pick<GraphFrameState, 'selectedNodeId' | 'selectedLink' | 'colorMode' | 'nodeStats'>,
+  isCenter: boolean,
+  isHighlighted: boolean
+): string {
+  if ((state.selectedNodeId || state.selectedLink) && !isCenter && !isHighlighted) {
+    return '#333333';
+  }
+  if (node.group === 'Battle') return BATTLE_NODE_COLOR;
+  if (node.group === 'Team') return getTeamNodeColor(node.memberIds?.length ?? 0);
+  if (state.colorMode === 'views') return getViewsColor(node.total_views ?? 0);
+  if (state.colorMode === 'battles') return getBattlesColor(node.battleCount ?? 0);
+  return state.colorMode === 'winRate'
+    ? getWinRateColor(state.nodeStats[node.id]?.winRate ?? 0.5)
+    : '#a3a3a3';
+}
+
+export function resolveLinkColor(
+  link: GraphLink,
+  params: {
+    selectedNodeId: string | null;
+    selectedLink: GraphLink | null;
+    highlightLinks: Set<GraphLink>;
+    showBackgroundLinks: boolean;
+    linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
+  }
+): string {
+  const { selectedNodeId, selectedLink, highlightLinks, showBackgroundLinks, linkColorMode } = params;
+
+  if (selectedNodeId || selectedLink) {
+    if (highlightLinks.has(link)) {
+      if (link.type === 'MEMBER_OF') return '#0ea5e9';
+      if (link.type === 'WON') return '#4ade80';
+      if (link.type === 'LOST') return '#f87171';
+      if (link.type === 'DEFEATED') {
+        const sourceId = getEndpointId(link.source);
+        return sourceId === selectedNodeId ? '#4ade80' : '#f87171';
+      }
+      return '#FFFFFF';
+    }
+    return showBackgroundLinks ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0,0,0,0)';
+  }
+
+  if (linkColorMode === 'battle_type') {
+    if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.6)';
+    if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.6)';
+    if (link.match_type === 'tryout') return 'rgba(59, 130, 246, 0.6)';
+    return 'rgba(107, 114, 128, 0.4)';
+  }
+
+  if (linkColorMode === 'format') {
+    if (link.match_format === '2v2') return 'rgba(168, 85, 247, 0.6)';
+    if (link.match_format === 'royal_rumble') return 'rgba(234, 179, 8, 0.6)';
+    if (link.match_format === '3way') return 'rgba(236, 72, 153, 0.6)';
+    if (link.match_format === '3v3' || link.match_format === '5v5') return 'rgba(59, 130, 246, 0.6)';
+    if (link.match_format === 'handicap') return 'rgba(16, 185, 129, 0.6)';
+    return 'rgba(107, 114, 128, 0.4)';
+  }
+
+  if (linkColorMode === 'league') {
+    if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.35)';
+    const primaryLeague = Array.isArray(link.leagues) && link.leagues.length > 0 ? link.leagues[0] : null;
+    return hexToRgba(getLeagueColor(primaryLeague), 0.65);
+  }
+
+  // relation (default)
+  if (link.type === 'MEMBER_OF') return 'rgba(14, 165, 233, 0.3)';
+  if (link.type === 'WON') return 'rgba(74, 222, 128, 0.6)';
+  if (link.type === 'LOST') return 'rgba(248, 113, 113, 0.4)';
+  if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') return 'rgba(234, 179, 8, 0.4)';
+  if (link.match_type === 'promo') return 'rgba(236, 72, 153, 0.4)';
+  return '#6b7280';
+}
+
+/**
+ * Pre-computes inverse-degree thickness multipliers per visible link in O(E):
+ * sparse outer nodes get thicker connectors (up to 1.75x) while dense veteran hubs thin out (down to 0.42x).
+ */
+export function buildLinkDegreeScaleMap(links: GraphLink[]): Map<GraphLink, number> {
+  const degreeById = new Map<string, number>();
+  for (let i = 0; i < links.length; i++) {
+    const l = links[i];
+    const sId = getEndpointId(l.source);
+    const tId = getEndpointId(l.target);
+    if (sId) degreeById.set(sId, (degreeById.get(sId) ?? 0) + 1);
+    if (tId) degreeById.set(tId, (degreeById.get(tId) ?? 0) + 1);
+  }
+
+  const scaleByLink = new Map<GraphLink, number>();
+  for (let i = 0; i < links.length; i++) {
+    const l = links[i];
+    const sId = getEndpointId(l.source);
+    const tId = getEndpointId(l.target);
+    const degS = Math.max(1, degreeById.get(sId) ?? 1);
+    const degT = Math.max(1, degreeById.get(tId) ?? 1);
+    const effDeg = Math.sqrt(degS * degT);
+    const factor = Math.max(
+      ADAPTIVE_THICKNESS_MIN,
+      Math.min(ADAPTIVE_THICKNESS_MAX, Math.pow(ADAPTIVE_DEGREE_PIVOT / effDeg, ADAPTIVE_DEGREE_EXPONENT))
+    );
+    scaleByLink.set(l, factor);
+  }
+  return scaleByLink;
+}

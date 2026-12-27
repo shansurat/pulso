@@ -59,19 +59,28 @@ export const stripMarkdown = (text: string | null | undefined): string => {
     .trim();
 };
 
+export const escapeHtml = (text: string): string =>
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
 export const formatSeparators = (text: string) => {
   if (!text) return '';
-  // First replace " & " with " / "
-  let formatted = text.replaceAll(' & ', ' / ');
-  
-  // Then replace " / " with styled span
-  formatted = formatted.split(' / ').map(part => {
-    return part;
-  }).join(' <span style="color: #737373; font-weight: 300; margin: 0 4px;">/</span> ');
-  
-  // Then replace " vs " or " vs. " (case-insensitive) with styled span
-  formatted = formatted.replace(/\s+(?:vs|v\.?s\.?|versus)\s+/i, ' <span style="color: #737373; font-weight: 500; font-style: italic; text-transform: lowercase; margin: 0 4px;">vs</span> ');
-  
+  // Normalize " & " before HTML escaping so team separators stay "/" rather than "&amp;"
+  const normalized = escapeHtml(text.replaceAll(' & ', ' / '));
+
+  let formatted = normalized
+    .split(' / ')
+    .join(' <span style="color: #737373; font-weight: 300; margin: 0 4px;">/</span> ');
+
+  formatted = formatted.replace(
+    /\s+(?:vs|v\.?s\.?|versus)\s+/i,
+    ' <span style="color: #737373; font-weight: 500; font-style: italic; text-transform: lowercase; margin: 0 4px;">vs</span> '
+  );
+
   return formatted;
 };
 
