@@ -5,6 +5,10 @@ import { Scan, TriangleExclamationPoint } from 'lucide-react';
 import { useGraphData, GraphData, GraphNode } from './hooks/useGraphData';
 import { useGraphConfig } from './hooks/useGraphConfig';
 import { ALL_MATCH_FORMATS } from './utils/helpers';
+import {
+  INITIAL_CLUSTER_CAMERA_DIR,
+  computeClusterCameraTarget,
+} from './utils/clusterFraming';
 import { ConstellationLoader } from './components/ConstellationLoader';
 import { ControlDock, DockTab } from './components/ControlDock';
 import { DetailOverlay } from './components/DetailOverlay';
@@ -133,25 +137,81 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     setOfficialOnly(false);
   }, [clearSelection]);
 
-  const getFitPadding = useCallback((desktopPadding: number, mobilePadding: number) => {
-    const w = containerRef.current?.clientWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1024);
-    return w < 768 ? mobilePadding : desktopPadding;
-  }, []);
+  const displayDataRef = useRef<{ nodes: GraphNode[]; links: GraphData['links'] }>({
+    nodes: [],
+    links: [],
+  });
+  const pendingLeagueReframeRef = useRef<boolean>(false);
 
-  // Reframe camera when league filter changes
+  // Frame camera smoothly onto the main connected cluster core
+  const frameMainCluster = useCallback(
+    (durationMs: number, useInitialAngle = false) => {
+      if (!fgRef.current) return;
+
+      const el = containerRef.current;
+      const w = el?.clientWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1024);
+      const h = el?.clientHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 768);
+      const isMobile = w < 768;
+
+      const camera = fgRef.current.camera?.();
+      const controls = fgRef.current.controls?.();
+      const fovDeg = typeof camera?.fov === 'number' ? camera.fov : 60;
+      const aspect =
+        typeof camera?.aspect === 'number' && camera.aspect > 0 ? camera.aspect : w / Math.max(1, h);
+
+      let preferredDir = INITIAL_CLUSTER_CAMERA_DIR;
+      if (!useInitialAngle && camera?.position) {
+        const tx = controls?.target?.x ?? 0;
+        const ty = controls?.target?.y ?? 0;
+        const tz = controls?.target?.z ?? 0;
+        const dx = camera.position.x - tx;
+        const dy = camera.position.y - ty;
+        const dz = camera.position.z - tz;
+        if (Math.hypot(dx, dy, dz) > 1e-3) {
+          preferredDir = { x: dx, y: dy, z: dz };
+        }
+      }
+
+      const { nodes, links } = displayDataRef.current;
+      const target = computeClusterCameraTarget(nodes, links, {
+        mode: 'core',
+        aspect,
+        fovDeg,
+        isMobile,
+        preferredDir,
+      });
+
+      markCameraTransition(durationMs + 80);
+      if (target) {
+        fgRef.current.cameraPosition(target.position, target.lookAt, durationMs);
+      } else {
+        fgRef.current.zoomToFit(durationMs, isMobile ? 36 : 140);
+      }
+    },
+    [markCameraTransition]
+  );
+
+  // Reframe camera onto the active league's main cluster once physics settles
+  const handleEngineSettled = useCallback(() => {
+    if (!pendingLeagueReframeRef.current) return;
+    pendingLeagueReframeRef.current = false;
+    frameMainCluster(600, false);
+  }, [frameMainCluster]);
+
   useEffect(() => {
     if (!hasMountedLeagueFilter.current) {
       hasMountedLeagueFilter.current = true;
       return;
     }
-    const timer = setTimeout(() => {
-      if (fgRef.current) {
-        markCameraTransition(680);
-        fgRef.current.zoomToFit(600, getFitPadding(120, 32));
+    pendingLeagueReframeRef.current = true;
+    const fallbackTimer = setTimeout(() => {
+      if (pendingLeagueReframeRef.current) {
+        pendingLeagueReframeRef.current = false;
+        frameMainCluster(600, false);
       }
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [selectedLeagues, markCameraTransition, getFitPadding]);
+    }, 350);
+    return () => clearTimeout(fallbackTimer);
+  }, [selectedLeagues, frameMainCluster]);
 
   // Compute graph data
   const {
@@ -179,6 +239,10 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     selectedLink,
   });
 
+  useEffect(() => {
+    displayDataRef.current = displayData;
+  }, [displayData]);
+
   // Track exact container size via ResizeObserver (handles mobile address-bar collapse & orientation flips)
   useEffect(() => {
     const el = containerRef.current;
@@ -204,7 +268,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
     return () => window.removeEventListener('resize', updateDimensions);
   }, []);
 
-  // Smoothly reveal veil and glide camera into fitted graph as soon as first WebGL frame paints
+  // Smoothly reveal veil and glide camera straight down the optical axis into the settled main cluster
   const handleSceneReady = useCallback(() => {
     setIsSceneReady(true);
     if (!hasInitiallyZoomed.current && fgRef.current) {
@@ -212,13 +276,13 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
       const reducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const duration = reducedMotion ? 0 : 1100;
-      markCameraTransition(duration + 80);
-      fgRef.current.zoomToFit(duration, getFitPadding(140, 36));
+      if (!reducedMotion) {
+        frameMainCluster(1100, true);
+      }
     }
-  }, [markCameraTransition, getFitPadding]);
+  }, [frameMainCluster]);
 
-  // Fit entire visible graph into view & clear active selection
+  // Re-center camera on the main cluster core & clear active selection
   const handleFitView = useCallback(() => {
     setSelectedNodeId(null);
     setSelectedLink(null);
@@ -229,10 +293,9 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const duration = reducedMotion ? 0 : 700;
-      markCameraTransition(duration + 80);
-      fgRef.current.zoomToFit(duration, getFitPadding(140, 36));
+      frameMainCluster(duration, false);
     }
-  }, [markCameraTransition, getFitPadding, closeTransientSheets]);
+  }, [frameMainCluster, closeTransientSheets]);
 
   // Select a link (ensuring mobile sheets close cleanly)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -471,8 +534,8 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         <button
           type="button"
           onClick={handleFitView}
-          title="Fit entire graph into view"
-          aria-label="Fit entire graph into view"
+          title="Center on main cluster"
+          aria-label="Center on main cluster"
           className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 max-md:w-9 max-md:h-9 max-md:p-0 bg-[#0d0d0d]/85 backdrop-blur-sm border border-neutral-800/90 text-[10px] uppercase tracking-wider font-semibold text-neutral-400 hover:text-white hover:border-neutral-700 shadow-2xl rounded-none transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500"
         >
           <Scan className="w-3.5 h-3.5 max-md:w-4 max-md:h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
@@ -505,6 +568,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         ambientDrift={config.ambientDrift}
         transitionUntilRef={transitionUntilRef}
         onSceneReady={handleSceneReady}
+        onEngineSettled={handleEngineSettled}
         nodeStats={nodeStats}
         highlightNodes={highlightNodes}
         highlightLinks={highlightLinks}

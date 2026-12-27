@@ -16,6 +16,10 @@ import {
   createTrioMoleculeGeometry,
   getTeamNodeColor,
 } from '../utils/geometries';
+import {
+  INITIAL_CLUSTER_CAMERA_DIR,
+  computeClusterCameraTarget,
+} from '../utils/clusterFraming';
 import { GraphNode, GraphLink } from '../hooks/useGraphData';
 
 const ForceGraph3D = dynamic(() => import('react-force-graph-3d'), {
@@ -261,6 +265,7 @@ interface ThreeForceGraphProps {
   ambientDrift: boolean;
   transitionUntilRef: React.RefObject<number>;
   onSceneReady?: () => void;
+  onEngineSettled?: () => void;
   nodeStats: Record<string, { wins: number; losses: number; draws: number; total: number; winRate: number }>;
   highlightNodes: Set<string>;
   highlightLinks: Set<any>;
@@ -296,6 +301,7 @@ function ThreeForceGraphComponent({
   ambientDrift,
   transitionUntilRef,
   onSceneReady,
+  onEngineSettled,
   nodeStats,
   highlightNodes,
   highlightLinks,
@@ -360,6 +366,28 @@ function ThreeForceGraphComponent({
   useEffect(() => {
     onSceneReadyRef.current = onSceneReady;
   }, [onSceneReady]);
+
+  const onEngineSettledRef = useRef(onEngineSettled);
+  useEffect(() => {
+    onEngineSettledRef.current = onEngineSettled;
+  }, [onEngineSettled]);
+
+  const pendingReadyRafRef = useRef<number>(0);
+
+  const cancelActiveCameraTransition = useCallback(() => {
+    if (performance.now() >= (transitionUntilRef.current ?? 0)) return;
+    transitionUntilRef.current = 0;
+    const fg = fgRef.current;
+    const camera = fg?.camera?.();
+    const controls = fg?.controls?.();
+    if (fg && camera?.position && controls?.target) {
+      fg.cameraPosition(
+        { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+        { x: controls.target.x, y: controls.target.y, z: controls.target.z },
+        0
+      );
+    }
+  }, [fgRef, transitionUntilRef]);
 
   const hoverSettersRef = useRef({ setHoveredNodeId, setHoveredLink });
   useEffect(() => {
@@ -1169,6 +1197,7 @@ function ThreeForceGraphComponent({
     };
 
     const handleWheel = () => {
+      cancelActiveCameraTransition();
       lastInteractionAtRef.current = performance.now();
       isIdleOrbitingRef.current = false;
       lastOrbitFrameAtRef.current = 0;
@@ -1188,7 +1217,7 @@ function ThreeForceGraphComponent({
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('wheel', handleWheel);
     };
-  }, [triggerUpdate]);
+  }, [triggerUpdate, cancelActiveCameraTransition]);
 
   // Periodically check idle threshold when Idle Orbit is enabled so rotation engages after stillness
   useEffect(() => {
@@ -1210,6 +1239,7 @@ function ThreeForceGraphComponent({
     let controls: any;
 
     const handleStart = () => {
+      cancelActiveCameraTransition();
       isDraggingRef.current = true;
       isIdleOrbitingRef.current = false;
       lastInteractionAtRef.current = performance.now();
@@ -1267,7 +1297,7 @@ function ThreeForceGraphComponent({
         controls.removeEventListener('end', handleEnd);
       }
     };
-  }, [fgRef, triggerUpdate]);
+  }, [fgRef, triggerUpdate, cancelActiveCameraTransition]);
 
   // Dynamically sync TrackballControls speeds when Movement Sensitivity changes
   useEffect(() => {
@@ -1301,40 +1331,81 @@ function ThreeForceGraphComponent({
     return () => window.clearTimeout(timer);
   }, [displayData, triggerUpdate]);
 
-  // Initial angled vantage & readiness handoff once WebGL engine has attached & painted its first frame
-  useEffect(() => {
-    let readyRaf = 0;
-    const timer = setInterval(() => {
-      if (fgRef.current && fgRef.current.camera && fgRef.current.scene) {
-        const expectedNodes = graphState.current.displayData.nodes.length;
-        const hasAttachedNodes =
-          expectedNodes === 0 || nodeGroupsRef.current.some((g) => g.parent !== null);
-        if (!hasAttachedNodes) return;
+  // Synchronize initial coaxial vantage & subsequent filter reframing strictly with settled physics
+  const handleEngineStop = useCallback(() => {
+    triggerUpdate();
 
-        clearInterval(timer);
-        const scene = fgRef.current.scene();
-        scene?.updateMatrixWorld?.(true);
+    if (!hasNotifiedReadyRef.current) {
+      const fg = fgRef.current;
+      const scene = fg?.scene?.();
+      const camera = fg?.camera?.();
+      scene?.updateMatrixWorld?.(true);
 
+      const state = graphState.current;
+      const w = state.dimensions.width || (typeof window !== 'undefined' ? window.innerWidth : 1024);
+      const h = state.dimensions.height || (typeof window !== 'undefined' ? window.innerHeight : 768);
+      const fovDeg = typeof camera?.fov === 'number' ? camera.fov : 60;
+      const aspect =
+        typeof camera?.aspect === 'number' && camera.aspect > 0 ? camera.aspect : w / Math.max(1, h);
+
+      const target = computeClusterCameraTarget(state.displayData.nodes, state.displayData.links, {
+        mode: 'core',
+        aspect,
+        fovDeg,
+        isMobile: w < 768,
+        preferredDir: INITIAL_CLUSTER_CAMERA_DIR,
+      });
+
+      if (fg && target) {
         if (!reducedMotionRef.current) {
-          fgRef.current.cameraPosition({ x: 180, y: 120, z: 1450 });
+          const approachDist = target.distance * 1.85;
+          fg.cameraPosition(
+            {
+              x: target.lookAt.x + target.dir.x * approachDist,
+              y: target.lookAt.y + target.dir.y * approachDist,
+              z: target.lookAt.z + target.dir.z * approachDist,
+            },
+            target.lookAt,
+            0
+          );
         } else {
-          fgRef.current.cameraPosition({ x: 0, y: 0, z: 800 });
-        }
-        triggerUpdate();
-
-        if (!hasNotifiedReadyRef.current) {
-          readyRaf = window.requestAnimationFrame(() => {
-            hasNotifiedReadyRef.current = true;
-            onSceneReadyRef.current?.();
-          });
+          fg.cameraPosition(target.position, target.lookAt, 0);
         }
       }
-    }, 60);
-    return () => {
-      clearInterval(timer);
-      if (readyRaf) window.cancelAnimationFrame(readyRaf);
-    };
+
+      if (pendingReadyRafRef.current) {
+        window.cancelAnimationFrame(pendingReadyRafRef.current);
+      }
+      pendingReadyRafRef.current = window.requestAnimationFrame(() => {
+        pendingReadyRafRef.current = 0;
+        if (hasNotifiedReadyRef.current) return;
+        hasNotifiedReadyRef.current = true;
+        onSceneReadyRef.current?.();
+      });
+      return;
+    }
+
+    window.requestAnimationFrame(() => {
+      onEngineSettledRef.current?.();
+    });
   }, [fgRef, triggerUpdate]);
+
+  // Safety fallback so ConstellationLoader can never hang (e.g., empty filtered graph)
+  useEffect(() => {
+    const fallbackTimer = window.setTimeout(() => {
+      if (!hasNotifiedReadyRef.current) {
+        hasNotifiedReadyRef.current = true;
+        onSceneReadyRef.current?.();
+      }
+    }, 2000);
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      if (pendingReadyRafRef.current) {
+        window.cancelAnimationFrame(pendingReadyRafRef.current);
+        pendingReadyRafRef.current = 0;
+      }
+    };
+  }, []);
 
   const handleNodeThreeObject = useCallback((node: any) => {
     const group = new THREE.Group();
@@ -1567,10 +1638,11 @@ function ThreeForceGraphComponent({
         height={dimensions.height}
         graphData={displayData}
         backgroundColor="#000000"
-        warmupTicks={0}
-        cooldownTicks={25}
+        warmupTicks={25}
+        cooldownTicks={1}
         cooldownTime={1500}
         onEngineTick={triggerUpdate}
+        onEngineStop={handleEngineStop}
 
         nodeLabel={() => ''}
         linkLabel={(link: any) => {
