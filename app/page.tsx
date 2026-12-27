@@ -9,7 +9,7 @@ export default async function VisualizationPage() {
   const graphData = result.success && result.data ? result.data : { nodes: [], links: [] };
 
   return (
-    <div className="w-full h-[100dvh] bg-black text-white relative overflow-hidden">
+    <div className="w-full h-dvh bg-black text-white relative overflow-hidden">
       <div className="w-full h-full">
         <GraphClient graphData={graphData} />
       </div>
