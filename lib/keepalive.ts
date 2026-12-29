@@ -1,4 +1,9 @@
-import { getNeo4jSession, isNeo4jConfigured, toJsNumber } from '@/lib/neo4j';
+import {
+  formatNeo4jError,
+  isNeo4jConfigured,
+  toJsNumber,
+  withNeo4jSession,
+} from '@/lib/neo4j';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
 import { redis } from '@/lib/redis';
 import { GRAPH_SNAPSHOT_KEY, KEEPALIVE_REDIS_KEY } from '@/lib/graph-cache';
@@ -25,16 +30,17 @@ export async function pingNeo4jKeepAlive(): Promise<{
     return { status: 'error', error: 'Neo4j environment variables are not configured' };
   }
 
-  const session = getNeo4jSession('WRITE');
   try {
-    const res = await session.executeWrite(async (tx) => {
-      return tx.run(`
-        MERGE (k:KeepAlive {id: 'aura_heartbeat'})
-        SET k.last_ping = datetime(),
-            k.ping_count = coalesce(k.ping_count, 0) + 1
-        RETURN toString(k.last_ping) AS last_ping, k.ping_count AS ping_count
-      `);
-    });
+    const res = await withNeo4jSession('WRITE', (session) =>
+      session.executeWrite((tx) =>
+        tx.run(`
+          MERGE (k:KeepAlive {id: 'aura_heartbeat'})
+          SET k.last_ping = datetime(),
+              k.ping_count = coalesce(k.ping_count, 0) + 1
+          RETURN toString(k.last_ping) AS last_ping, k.ping_count AS ping_count
+        `)
+      )
+    );
 
     const record = res.records[0];
     return {
@@ -45,10 +51,8 @@ export async function pingNeo4jKeepAlive(): Promise<{
   } catch (error: unknown) {
     return {
       status: 'error',
-      error: error instanceof Error ? error.message : 'Unknown Neo4j error',
+      error: formatNeo4jError(error, 'Unknown Neo4j error'),
     };
-  } finally {
-    await session.close();
   }
 }
 
@@ -64,14 +68,15 @@ export async function readNeo4jKeepAliveStatus(): Promise<Neo4jKeepAliveStatus> 
     };
   }
 
-  const session = getNeo4jSession('READ');
   try {
-    const res = await session.executeRead(async (tx) => {
-      return tx.run(`
-        OPTIONAL MATCH (k:KeepAlive {id: 'aura_heartbeat'})
-        RETURN toString(k.last_ping) AS last_ping, k.ping_count AS ping_count
-      `);
-    });
+    const res = await withNeo4jSession('READ', (session) =>
+      session.executeRead((tx) =>
+        tx.run(`
+          OPTIONAL MATCH (k:KeepAlive {id: 'aura_heartbeat'})
+          RETURN toString(k.last_ping) AS last_ping, k.ping_count AS ping_count
+        `)
+      )
+    );
 
     const record = res.records[0];
     return {
@@ -86,10 +91,8 @@ export async function readNeo4jKeepAliveStatus(): Promise<Neo4jKeepAliveStatus> 
       reachable: false,
       lastPing: null,
       pingCount: null,
-      error: error instanceof Error ? error.message : 'Unable to reach Neo4j',
+      error: formatNeo4jError(error, 'Unable to reach Neo4j'),
     };
-  } finally {
-    await session.close();
   }
 }
 

@@ -151,13 +151,11 @@ export async function refreshAllViewCounts(options?: {
 
       const session = getNeo4jSession('WRITE');
       try {
-        // Read current view counts in a single read transaction to avoid redundant writes
+        // Read current view counts sequentially in a single read transaction to avoid redundant writes
         const { existingBattleViews, existingCombatantViews } = await session.executeRead(
           async (tx) => {
-            const [bRes, eRes] = await Promise.all([
-              tx.run(`MATCH (b:Battle) RETURN b.id AS id, b.view_count AS viewCount`),
-              tx.run(`MATCH (e:Emcee) RETURN e.id AS id, e.total_views AS totalViews`),
-            ]);
+            const bRes = await tx.run(`MATCH (b:Battle) RETURN b.id AS id, b.view_count AS viewCount`);
+            const eRes = await tx.run(`MATCH (e:Emcee) RETURN e.id AS id, e.total_views AS totalViews`);
 
             const bMap = new Map<string, number | null>();
             for (const rec of bRes.records) {

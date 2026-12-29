@@ -1,4 +1,9 @@
-import { getNeo4jSession, toJsNumber, toJsNumberOrZero } from '@/lib/neo4j';
+import {
+  formatNeo4jError,
+  toJsNumber,
+  toJsNumberOrZero,
+  withNeo4jSession,
+} from '@/lib/neo4j';
 import {
   readFreshGraphCache,
   readSnapshotGraphCache,
@@ -53,51 +58,56 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     }
   }
 
-  const session = getNeo4jSession('READ');
   try {
-    // 1. Fetch Nodes (Distinguishing individual Emcees vs Teams)
-    const nodesRes = await session.run(`
-      MATCH (n:Emcee)
-      WHERE COALESCE(n.status, 'published') = 'published'
-      OPTIONAL MATCH (n)-[r:DEFEATED|BATTLED]-()
-      WITH n, count(r) AS battleCount
-      RETURN n.id AS id, 
-             CASE WHEN n:Team THEN 'Team' ELSE 'Emcee' END AS group, 
-             COALESCE(n.stage_name, 'Unknown') AS name, 
-             n.hometown AS hometown,
-             n.total_views AS total_views,
-             n.avatar_url AS avatar_url,
-             n.bio_markdown AS bio,
-             battleCount
-    `);
+    const { nodesRes, linksRes } = await withNeo4jSession('READ', (session) =>
+      session.executeRead(async (tx) => {
+        // 1. Fetch Nodes (Distinguishing individual Emcees vs Teams)
+        const nodesResult = await tx.run(`
+          MATCH (n:Emcee)
+          WHERE COALESCE(n.status, 'published') = 'published'
+          OPTIONAL MATCH (n)-[r:DEFEATED|BATTLED]-()
+          WITH n, count(r) AS battleCount
+          RETURN n.id AS id, 
+                 CASE WHEN n:Team THEN 'Team' ELSE 'Emcee' END AS group, 
+                 COALESCE(n.stage_name, 'Unknown') AS name, 
+                 n.hometown AS hometown,
+                 n.total_views AS total_views,
+                 n.avatar_url AS avatar_url,
+                 n.bio_markdown AS bio,
+                 battleCount
+        `);
 
-    // 2. Fetch Links (Battles and Team Memberships)
-    const linksRes = await session.run(`
-      /* Arm 1: Combat relationships (Who fought/defeated whom) */
-      MATCH (source:Emcee)-[r:DEFEATED|BATTLED]->(target:Emcee)
-      WHERE (type(r) = 'DEFEATED' OR (type(r) = 'BATTLED' AND source.id < target.id))
-        AND COALESCE(source.status, 'published') = 'published'
-        AND COALESCE(target.status, 'published') = 'published'
-      MATCH (b:Battle {id: r.battle_id})
-      WHERE COALESCE(b.status, 'published') = 'published'
-      OPTIONAL MATCH (b)-[:HELD_AT]->(ev:Event)
-      RETURN source.id AS source, target.id AS target, type(r) AS type, ev.year AS year, 
-             CASE WHEN b.is_promo THEN 'promo' WHEN b.is_tryout THEN 'tryout' ELSE 'regular' END AS match_type, 
-             b.match_format AS match_format, b.name AS battle_name, b.view_count AS view_count, ev.event_name AS event_name, b.id AS battle_id, b.winner AS winner,
-             CASE
-               WHEN ev.league_names IS NOT NULL AND size(ev.league_names) > 0 THEN ev.league_names
-               WHEN b.league_names IS NOT NULL AND size(b.league_names) > 0 THEN b.league_names
-               ELSE []
-             END AS leagues
+        // 2. Fetch Links (Battles and Team Memberships)
+        const linksResult = await tx.run(`
+          /* Arm 1: Combat relationships (Who fought/defeated whom) */
+          MATCH (source:Emcee)-[r:DEFEATED|BATTLED]->(target:Emcee)
+          WHERE (type(r) = 'DEFEATED' OR (type(r) = 'BATTLED' AND source.id < target.id))
+            AND COALESCE(source.status, 'published') = 'published'
+            AND COALESCE(target.status, 'published') = 'published'
+          MATCH (b:Battle {id: r.battle_id})
+          WHERE COALESCE(b.status, 'published') = 'published'
+          OPTIONAL MATCH (b)-[:HELD_AT]->(ev:Event)
+          RETURN source.id AS source, target.id AS target, type(r) AS type, ev.year AS year, 
+                 CASE WHEN b.is_promo THEN 'promo' WHEN b.is_tryout THEN 'tryout' ELSE 'regular' END AS match_type, 
+                 b.match_format AS match_format, b.name AS battle_name, b.view_count AS view_count, ev.event_name AS event_name, b.id AS battle_id, b.winner AS winner,
+                 CASE
+                   WHEN ev.league_names IS NOT NULL AND size(ev.league_names) > 0 THEN ev.league_names
+                   WHEN b.league_names IS NOT NULL AND size(b.league_names) > 0 THEN b.league_names
+                   ELSE []
+                 END AS leagues
 
-      UNION
+          UNION
 
-      /* Arm 2: Team Structure (Which individual Emcees belong to which Team node) */
-      MATCH (source:Emcee)-[r:MEMBER_OF]->(target:Team)
-      WHERE COALESCE(source.status, 'published') = 'published'
-        AND COALESCE(target.status, 'published') = 'published'
-      RETURN source.id AS source, target.id AS target, 'MEMBER_OF' AS type, null AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, null AS battle_id, null AS winner, [] AS leagues
-    `);
+          /* Arm 2: Team Structure (Which individual Emcees belong to which Team node) */
+          MATCH (source:Emcee)-[r:MEMBER_OF]->(target:Team)
+          WHERE COALESCE(source.status, 'published') = 'published'
+            AND COALESCE(target.status, 'published') = 'published'
+          RETURN source.id AS source, target.id AS target, 'MEMBER_OF' AS type, null AS year, null AS match_type, null AS match_format, null AS battle_name, null AS view_count, null AS event_name, null AS battle_id, null AS winner, [] AS leagues
+        `);
+
+        return { nodesRes: nodesResult, linksRes: linksResult };
+      })
+    );
 
     // 3. Process Nodes
     const nodes = nodesRes.records.map(rec => {
@@ -165,8 +175,6 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
       return { success: true, data: snapshot, isStale: true };
     }
 
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
-  } finally {
-    await session.close();
+    return { success: false, error: formatNeo4jError(error, 'Unknown error') };
   }
 }

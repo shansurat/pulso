@@ -1,4 +1,9 @@
-import { getNeo4jSession, isNeo4jConfigured, toJsNumberOrZero } from '@/lib/neo4j';
+import {
+  formatNeo4jError,
+  isNeo4jConfigured,
+  toJsNumberOrZero,
+  withNeo4jSession,
+} from '@/lib/neo4j';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
 import type { SyncDriftReport } from './types';
 
@@ -61,21 +66,22 @@ export async function getSyncDriftReport(): Promise<SyncDriftReport> {
     };
   }
 
-  const session = getNeo4jSession('READ');
   try {
-    const res = await session.executeRead((tx) =>
-      tx.run(`
-        OPTIONAL MATCH (e:Emcee) WHERE NOT e:Team AND NOT e:KeepAlive
-        WITH count(e) AS emcees
-        OPTIONAL MATCH (t:Team)
-        WITH emcees, count(t) AS teams
-        OPTIONAL MATCH (b:Battle)
-        WITH emcees, teams, count(b) AS battles,
-             sum(CASE WHEN b IS NOT NULL AND b.name IS NULL THEN 1 ELSE 0 END) AS missingName,
-             sum(CASE WHEN b IS NOT NULL AND b.view_count IS NULL THEN 1 ELSE 0 END) AS missingViews
-        OPTIONAL MATCH (ev:Event)
-        RETURN emcees, teams, battles, count(ev) AS events, missingName, missingViews
-      `)
+    const res = await withNeo4jSession('READ', (session) =>
+      session.executeRead((tx) =>
+        tx.run(`
+          OPTIONAL MATCH (e:Emcee) WHERE NOT e:Team AND NOT e:KeepAlive
+          WITH count(e) AS emcees
+          OPTIONAL MATCH (t:Team)
+          WITH emcees, count(t) AS teams
+          OPTIONAL MATCH (b:Battle)
+          WITH emcees, teams, count(b) AS battles,
+               sum(CASE WHEN b IS NOT NULL AND b.name IS NULL THEN 1 ELSE 0 END) AS missingName,
+               sum(CASE WHEN b IS NOT NULL AND b.view_count IS NULL THEN 1 ELSE 0 END) AS missingViews
+          OPTIONAL MATCH (ev:Event)
+          RETURN emcees, teams, battles, count(ev) AS events, missingName, missingViews
+        `)
+      )
     );
 
     const rec = res.records[0];
@@ -123,10 +129,8 @@ export async function getSyncDriftReport(): Promise<SyncDriftReport> {
         events: 0,
         battlesMissingName: 0,
         battlesMissingViews: 0,
-        error: err instanceof Error ? err.message : 'Unable to query Neo4j',
+        error: formatNeo4jError(err, 'Unable to query Neo4j'),
       },
     };
-  } finally {
-    await session.close();
   }
 }

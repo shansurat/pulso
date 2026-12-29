@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache';
-import { getNeo4jSession, toJsNumberOrZero } from '@/lib/neo4j';
+import { formatNeo4jError, toJsNumberOrZero, withNeo4jSession } from '@/lib/neo4j';
 import { getSupabaseServerClient } from '@/lib/supabase-admin';
 import { supabase as anonSupabase } from '@/lib/supabase';
 import { requireAdminUser } from '@/lib/admin-auth';
@@ -42,39 +42,36 @@ export async function getNeo4jStats(): Promise<
 > {
   await requireAdminUser();
 
-  const session = getNeo4jSession('READ');
   try {
-    const data = await session.executeRead(async (tx) => {
-      const [nodeRes, relRes] = await Promise.all([
-        tx.run(`
+    const data = await withNeo4jSession('READ', (session) =>
+      session.executeRead(async (tx) => {
+        const nodeRes = await tx.run(`
           MATCH (n)
           WHERE NOT n:KeepAlive
           RETURN labels(n)[0] AS label, count(n) AS count
-        `),
-        tx.run(`
+        `);
+        const relRes = await tx.run(`
           MATCH ()-[r]->()
           RETURN type(r) AS type, count(r) AS count
-        `),
-      ]);
+        `);
 
-      return {
-        nodes: nodeRes.records.map((rec) => ({
-          label: (rec.get('label') as string | null) ?? null,
-          count: toJsNumberOrZero(rec.get('count')),
-        })),
-        relationships: relRes.records.map((rec) => ({
-          type: rec.get('type') as string,
-          count: toJsNumberOrZero(rec.get('count')),
-        })),
-      };
-    });
+        return {
+          nodes: nodeRes.records.map((rec) => ({
+            label: (rec.get('label') as string | null) ?? null,
+            count: toJsNumberOrZero(rec.get('count')),
+          })),
+          relationships: relRes.records.map((rec) => ({
+            type: rec.get('type') as string,
+            count: toJsNumberOrZero(rec.get('count')),
+          })),
+        };
+      })
+    );
 
     return { success: true, data };
   } catch (error) {
     console.error('Error fetching Neo4j stats:', error);
-    return { success: false, error: 'Failed to fetch Neo4j statistics' };
-  } finally {
-    await session.close();
+    return { success: false, error: formatNeo4jError(error, 'Failed to fetch Neo4j statistics') };
   }
 }
 

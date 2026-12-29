@@ -73,6 +73,10 @@ export function SyncDriftCard({ drift }: { drift: SyncDriftReport }) {
         </div>
       </div>
 
+      {(!drift.neo4j.reachable || !drift.ok) && (drift.neo4j.error || drift.error) && (
+        <p className="text-xs text-red-400 mt-3">{drift.neo4j.error || drift.error}</p>
+      )}
+
       <SyncControls />
     </div>
   );
