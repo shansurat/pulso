@@ -13,6 +13,7 @@ import {
   ensureNodeSprite,
 } from './nodeFactory';
 import type {
+  CameraEntranceGlide,
   CameraMotionState,
   GraphFrameState,
   NodeRegistry,
@@ -21,11 +22,13 @@ import type {
   TooltipRenderState,
   TrackballControlsLike,
 } from './types';
+import type { ConstellationTransitionState } from './constellationMotion';
 
 export const IDLE_ORBIT_DELAY_MS = 1200;
 
 const PARALLAX_BASE_MAX_ANGLE = 0.14; // ~±8.0° across viewport
 const IDLE_ORBIT_RAD_PER_SEC = 0.12; // ~6.9°/s gentle continuous orbit
+const IDLE_ORBIT_RAMP_SEC = 1.4; // smooth 0 -> 1 angular velocity ramp
 
 const TOOLTIP_GAP_PX = 8;
 const TOOLTIP_CARET_HEIGHT_PX = 7;
@@ -34,6 +37,11 @@ const TOOLTIP_MARGIN_PX = 12;
 const NOOP_RAYCAST = () => {};
 
 // Module-scoped scratch objects to avoid per-frame GC allocations
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const GLIDE_DIR = new THREE.Vector3();
+const GLIDE_RIGHT = new THREE.Vector3();
+const GLIDE_YAW_QUAT = new THREE.Quaternion();
+const GLIDE_PITCH_QUAT = new THREE.Quaternion();
 const DUO_DIR = new THREE.Vector3();
 const TRIO_TARGET_QUAT = new THREE.Quaternion();
 const TRIO_BASIS = new THREE.Matrix4();
@@ -59,8 +67,47 @@ const TOOLTIP_EDGE_POS = new THREE.Vector3();
 const TOOLTIP_NDC = new THREE.Vector3();
 
 /**
- * Steps camera lock-on lerp, TrackballControls idle auto-orbit, and 3D rotational cursor parallax.
- * Returns true if another animation frame is required.
+ * Positions the camera along a smooth spherical-orbit arc for the initial constellation reveal.
+ */
+export function applyEntranceGlidePose(
+  camera: THREE.Camera,
+  controls: TrackballControlsLike,
+  glide: CameraEntranceGlide,
+  rawU: number
+): void {
+  const u = Math.max(0, Math.min(1, rawU));
+  const inv = 1 - u;
+  const eased = 1 - inv * inv * inv * inv * inv; // easeOutQuint
+
+  const dist = glide.startDistance + (glide.endDistance - glide.startDistance) * eased;
+  const yaw = glide.startYawOffset * (1 - eased);
+  const pitch = glide.startPitchOffset * (1 - eased);
+
+  GLIDE_DIR.set(glide.endDir.x, glide.endDir.y, glide.endDir.z).normalize();
+  GLIDE_YAW_QUAT.setFromAxisAngle(WORLD_UP, yaw);
+  GLIDE_DIR.applyQuaternion(GLIDE_YAW_QUAT);
+
+  GLIDE_RIGHT.crossVectors(WORLD_UP, GLIDE_DIR);
+  if (GLIDE_RIGHT.lengthSq() > 1e-6) {
+    GLIDE_RIGHT.normalize();
+    GLIDE_PITCH_QUAT.setFromAxisAngle(GLIDE_RIGHT, pitch);
+    GLIDE_DIR.applyQuaternion(GLIDE_PITCH_QUAT).normalize();
+  }
+
+  controls.target.set(glide.lookAt.x, glide.lookAt.y, glide.lookAt.z);
+  camera.up.set(0, 1, 0);
+  camera.position.set(
+    glide.lookAt.x + GLIDE_DIR.x * dist,
+    glide.lookAt.y + GLIDE_DIR.y * dist,
+    glide.lookAt.z + GLIDE_DIR.z * dist
+  );
+  camera.lookAt(controls.target);
+  camera.updateMatrixWorld();
+}
+
+/**
+ * Steps entrance camera glide, camera lock-on lerp, TrackballControls idle auto-orbit,
+ * and 3D rotational cursor parallax. Returns true if another animation frame is required.
  */
 export function stepCameraMotion(
   camera: THREE.Camera,
@@ -77,6 +124,30 @@ export function stepCameraMotion(
   const isTransitioning = now < transitionUntil;
   const isHoveringTarget = Boolean(state.hoveredNodeId || state.hoveredLink);
   const isLocked = Boolean(state.isCameraLocked && state.selectedNodeId);
+
+  // Curved spherical entrance glide on first load (aborts instantly on user input or selection)
+  const glide = motion.entranceGlide;
+  if (glide?.active) {
+    if (motion.isDragging || isTransitioning || state.selectedNodeId || state.selectedLink) {
+      motion.entranceGlide = null;
+    } else {
+      const rawU = glide.durationMs > 0 ? (now - glide.startTime) / glide.durationMs : 1;
+      applyEntranceGlidePose(camera, controls, glide, rawU);
+      motion.parallaxCurrent.yaw = 0;
+      motion.parallaxCurrent.pitch = 0;
+      motion.parallaxAnchor.nx = motion.pointerNorm.x;
+      motion.parallaxAnchor.ny = motion.pointerNorm.y;
+
+      if (rawU >= 1) {
+        motion.entranceGlide = null;
+        // Hand off seamlessly into ramped ambient drift with no dead-still pause
+        motion.orbitRamp = 0;
+        motion.lastOrbitFrameAt = now;
+        motion.lastInteractionAt = now - IDLE_ORBIT_DELAY_MS;
+      }
+      return true;
+    }
+  }
 
   // Keep orbit pivot locked onto the selected node once camera fly-in finishes
   if (isLocked && !isTransitioning && state.selectedNodeId) {
@@ -115,10 +186,15 @@ export function stepCameraMotion(
         : 0.016;
     motion.lastOrbitFrameAt = now;
 
+    // Smoothstep velocity ramp so idle drift eases in softly instead of snapping
+    motion.orbitRamp = Math.min(1, motion.orbitRamp + dt / IDLE_ORBIT_RAMP_SEC);
+    const ramp = motion.orbitRamp;
+    const smoothRamp = ramp * ramp * (3 - 2 * ramp);
+
     PARALLAX_OFFSET.copy(camPos).sub(controls.target);
     if (PARALLAX_OFFSET.lengthSq() > 1e-3) {
       ORBIT_AXIS.copy(camera.up).normalize();
-      ORBIT_QUAT.setFromAxisAngle(ORBIT_AXIS, IDLE_ORBIT_RAD_PER_SEC * dt);
+      ORBIT_QUAT.setFromAxisAngle(ORBIT_AXIS, IDLE_ORBIT_RAD_PER_SEC * smoothRamp * dt);
       PARALLAX_OFFSET.applyQuaternion(ORBIT_QUAT);
       camPos.copy(controls.target).add(PARALLAX_OFFSET);
       camera.lookAt(controls.target);
@@ -127,6 +203,7 @@ export function stepCameraMotion(
     needsNextFrame = true;
   } else {
     motion.lastOrbitFrameAt = 0;
+    motion.orbitRamp = 0;
   }
 
   if (!motion.reducedMotion && motion.finePointer && state.cursorParallax) {
@@ -195,7 +272,7 @@ export function stepCameraMotion(
 /**
  * Syncs link visibility, adaptive cylinder thickness, renderOrder, raycast gating, and opacity.
  */
-export function syncLinksFrame(state: GraphFrameState): boolean {
+export function syncLinksFrame(state: GraphFrameState, linkRevealAlpha = 1): boolean {
   let needsNextFrame = false;
   let missingLinkMeshes = false;
   const hasSelection = Boolean(state.selectedNodeId || state.selectedLink);
@@ -293,7 +370,7 @@ export function syncLinksFrame(state: GraphFrameState): boolean {
       if (mat) {
         const baseOpacity =
           typeof mat.userData?.baseOpacity === 'number' ? mat.userData.baseOpacity : 0.2;
-        const targetOpacity =
+        const baseTargetOpacity =
           hasSelection && !isHighlighted
             ? state.showBackgroundLinks
               ? 0.06 * state.linkOpacity
@@ -301,6 +378,7 @@ export function syncLinksFrame(state: GraphFrameState): boolean {
             : isHighlighted
               ? Math.min(1, Math.max(baseOpacity, 0.35) * state.linkOpacity)
               : baseOpacity * state.linkOpacity;
+        const targetOpacity = baseTargetOpacity * linkRevealAlpha;
         const targetDepthWrite = targetOpacity >= 0.99;
 
         if (mat.depthTest !== true) {
@@ -434,7 +512,8 @@ function alignMolecularNode(entry: NodeSceneEntry, state: GraphFrameState): bool
 export function syncNodesAndSpritesFrame(
   camera: THREE.Camera,
   state: GraphFrameState,
-  registry: NodeRegistry
+  registry: NodeRegistry,
+  transition?: ConstellationTransitionState
 ): boolean {
   let needsNextFrame = false;
   const camPos = camera.position;
@@ -523,13 +602,26 @@ export function syncNodesAndSpritesFrame(
       }
     }
 
-    // Scale node geometry smoothly
+    // Scale node geometry smoothly (locked to radial unfurl wave during first-load reveal)
     const targetScale = computeNodeTargetScale(node, state.sizeBasis);
-    const currentScale = mesh.scale.x;
-    if (Math.abs(currentScale - targetScale) > 0.01) {
-      const nextScale = currentScale + (targetScale - currentScale) * 0.15;
-      mesh.scale.setScalar(nextScale);
+    const activeUnfurlTrack =
+      transition?.active && transition.mode === 'unfurl'
+        ? transition.trackById.get(entry.id)
+        : undefined;
+
+    if (activeUnfurlTrack) {
+      const waveScale = Math.max(0.01, targetScale * activeUnfurlTrack.bloomFactor);
+      if (Math.abs(mesh.scale.x - waveScale) > 0.005) {
+        mesh.scale.setScalar(waveScale);
+      }
       needsNextFrame = true;
+    } else {
+      const currentScale = mesh.scale.x;
+      if (Math.abs(currentScale - targetScale) > 0.01) {
+        const nextScale = currentScale + (targetScale - currentScale) * 0.15;
+        mesh.scale.setScalar(nextScale);
+        needsNextFrame = true;
+      }
     }
 
     // Per-node Lambert color & Battle emissive floor
@@ -555,7 +647,7 @@ export function syncNodesAndSpritesFrame(
     // Ambient 3D text labels (Battle hubs intentionally omit SpriteText)
     if (node.group === 'Battle') continue;
 
-    if (!state.showLabels) {
+    if (!state.showLabels || (activeUnfurlTrack && activeUnfurlTrack.bloomFactor < 0.72)) {
       if (entry.sprite && entry.sprite.visible) {
         entry.sprite.visible = false;
         needsNextFrame = true;

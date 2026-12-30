@@ -10,6 +10,10 @@ export interface GraphNode {
   x?: number;
   y?: number;
   z?: number;
+  /** Converged equilibrium coordinates preserved separately while animating unfurl/morph transitions. */
+  targetX?: number;
+  targetY?: number;
+  targetZ?: number;
   battleCount?: number;
   memberIds?: string[];
   event_name?: string | null;

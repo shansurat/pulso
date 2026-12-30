@@ -63,15 +63,18 @@ export function computeClusterCameraTarget(
   const validNodeById = new Map<string, GraphNode & { x: number; y: number; z: number }>();
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
+    const rx = typeof n.targetX === 'number' && Number.isFinite(n.targetX) ? n.targetX : n.x;
+    const ry = typeof n.targetY === 'number' && Number.isFinite(n.targetY) ? n.targetY : n.y;
+    const rz = typeof n.targetZ === 'number' && Number.isFinite(n.targetZ) ? n.targetZ : n.z;
     if (
-      typeof n.x === 'number' &&
-      typeof n.y === 'number' &&
-      typeof n.z === 'number' &&
-      Number.isFinite(n.x) &&
-      Number.isFinite(n.y) &&
-      Number.isFinite(n.z)
+      typeof rx === 'number' &&
+      typeof ry === 'number' &&
+      typeof rz === 'number' &&
+      Number.isFinite(rx) &&
+      Number.isFinite(ry) &&
+      Number.isFinite(rz)
     ) {
-      validNodeById.set(n.id, n as GraphNode & { x: number; y: number; z: number });
+      validNodeById.set(n.id, { ...n, x: rx, y: ry, z: rz });
     }
   }
 

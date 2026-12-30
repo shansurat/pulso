@@ -19,11 +19,19 @@ import {
 } from './graph/nodeFactory';
 import { formatLinkTooltipHtml } from './graph/linkTooltipHtml';
 import {
+  applyEntranceGlidePose,
   stepCameraMotion,
   syncLinksFrame,
   syncNodesAndSpritesFrame,
   updateTooltipPosition,
 } from './graph/frameSync';
+import {
+  type ConstellationTransitionState,
+  createConstellationTransitionState,
+  initMorphTransition,
+  initUnfurlTransition,
+  stepConstellationTransition,
+} from './graph/constellationMotion';
 import {
   createInitialCameraMotionState,
   useGraphCameraControls,
@@ -278,6 +286,9 @@ function ThreeForceGraphComponent({
 
   const motionRef = useRef<CameraMotionState>(createInitialCameraMotionState());
   const nodeRegistryRef = useRef<NodeRegistry>(createNodeRegistry());
+  const transitionRef = useRef<ConstellationTransitionState>(
+    createConstellationTransitionState()
+  );
 
   const tooltipRef = useRef<HTMLDivElement>(null);
   const tooltipArrowRef = useRef<HTMLDivElement>(null);
@@ -317,10 +328,17 @@ function ThreeForceGraphComponent({
       const state = graphStateRef.current;
       const motion = motionRef.current;
       const registry = nodeRegistryRef.current;
+      const transition = transitionRef.current;
+      const now = performance.now();
       const camPos = camera.position;
       const camQuat = camera.quaternion;
 
       let needsNextFrame = false;
+
+      // Advance choreographed constellation unfurl or filter morph (< 1ms, zero GC)
+      if (stepConstellationTransition(transition, state.displayData.links, registry, now)) {
+        needsNextFrame = true;
+      }
 
       // Detect camera motion (zoom, pan, rotate)
       const distSq = lastCameraStateRef.current.position.distanceToSquared(camPos);
@@ -341,7 +359,7 @@ function ThreeForceGraphComponent({
             motion,
             registry,
             transitionUntilRef.current ?? 0,
-            performance.now(),
+            now,
             clearHover
           )
         ) {
@@ -349,11 +367,11 @@ function ThreeForceGraphComponent({
         }
       }
 
-      if (syncLinksFrame(state)) {
+      if (syncLinksFrame(state, transition.linkRevealAlpha)) {
         needsNextFrame = true;
       }
 
-      if (syncNodesAndSpritesFrame(camera, state, registry)) {
+      if (syncNodesAndSpritesFrame(camera, state, registry, transition)) {
         needsNextFrame = true;
       }
 
@@ -441,25 +459,51 @@ function ThreeForceGraphComponent({
     triggerUpdate,
   ]);
 
-  // Reset node registry and wake render loop on new filtered dataset
+  // Snapshot last rendered node positions before resetting registry on filter changes
   useEffect(() => {
+    const prevEntries = nodeRegistryRef.current.entries;
+    const lastRendered = transitionRef.current.lastRenderedById;
+    for (let i = 0; i < prevEntries.length; i++) {
+      const entry = prevEntries[i];
+      const pos = entry.group.position;
+      if (Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z)) {
+        lastRendered.set(entry.id, { x: pos.x, y: pos.y, z: pos.z });
+      }
+    }
+    transitionRef.current.active = false;
     clearNodeRegistry(nodeRegistryRef.current);
     triggerUpdate();
     const timer = window.setTimeout(triggerUpdate, 30);
     return () => window.clearTimeout(timer);
   }, [displayData, triggerUpdate]);
 
-  // Synchronize initial coaxial vantage & subsequent filter reframing strictly with settled physics
+  // Seed choreographed first-load unfurl + curved camera glide, or smooth filter morphs
   const handleEngineStop = useCallback(() => {
-    triggerUpdate();
+    const fg = fgRef.current;
+    const scene = fg?.scene?.();
+    const camera = fg?.camera?.();
+    const controls = fg?.controls?.();
+    const state = graphStateRef.current;
+    const motion = motionRef.current;
+    const registry = nodeRegistryRef.current;
+    const transition = transitionRef.current;
 
     if (!hasNotifiedReadyRef.current) {
-      const fg = fgRef.current;
-      const scene = fg?.scene?.();
-      const camera = fg?.camera?.();
-      scene?.updateMatrixWorld?.(true);
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      motion.reducedMotion = reducedMotion;
 
-      const state = graphStateRef.current;
+      // 1. Seed compressed radial-helical start pose while ConstellationLoader is still opaque
+      initUnfurlTransition(
+        transition,
+        state.displayData.nodes,
+        state.displayData.links,
+        registry,
+        reducedMotion
+      );
+
+      // 2. Compute final equilibrium camera vantage & set curved spherical entrance start pose
       const w = state.dimensions.width || (typeof window !== 'undefined' ? window.innerWidth : 1024);
       const h = state.dimensions.height || (typeof window !== 'undefined' ? window.innerHeight : 768);
       const fovDeg = typeof camera?.fov === 'number' ? camera.fov : 60;
@@ -474,22 +518,45 @@ function ThreeForceGraphComponent({
         preferredDir: INITIAL_CLUSTER_CAMERA_DIR,
       });
 
-      if (fg?.cameraPosition && target) {
-        if (!motionRef.current.reducedMotion) {
-          const approachDist = target.distance * 1.85;
-          fg.cameraPosition(
-            {
-              x: target.lookAt.x + target.dir.x * approachDist,
-              y: target.lookAt.y + target.dir.y * approachDist,
-              z: target.lookAt.z + target.dir.z * approachDist,
-            },
-            target.lookAt,
-            0
-          );
+      if (target) {
+        if (!reducedMotion) {
+          const glide = {
+            active: true,
+            startTime: performance.now(),
+            durationMs: 2150,
+            lookAt: target.lookAt,
+            endDir: target.dir,
+            startDistance: target.distance * 1.45,
+            endDistance: target.distance,
+            startYawOffset: -0.28, // ~-16° gentle sweep matching the constellation uncoil
+            startPitchOffset: 0.08, // ~+4.6° soft elevation settle
+          };
+          motion.entranceGlide = glide;
+          if (camera && controls) {
+            applyEntranceGlidePose(camera, controls, glide, 0);
+          } else if (fg?.cameraPosition) {
+            fg.cameraPosition(
+              {
+                x: target.lookAt.x + target.dir.x * glide.startDistance,
+                y: target.lookAt.y + target.dir.y * glide.startDistance,
+                z: target.lookAt.z + target.dir.z * glide.startDistance,
+              },
+              target.lookAt,
+              0
+            );
+          }
         } else {
-          fg.cameraPosition(target.position, target.lookAt, 0);
+          motion.entranceGlide = null;
+          fg?.cameraPosition?.(target.position, target.lookAt, 0);
         }
       }
+
+      // Sync Frame 0 scales & link opacities under the black veil so reveal has zero pop
+      syncLinksFrame(state, transition.linkRevealAlpha);
+      if (camera) {
+        syncNodesAndSpritesFrame(camera, state, registry, transition);
+      }
+      scene?.updateMatrixWorld?.(true);
 
       if (pendingReadyRafRef.current) {
         window.cancelAnimationFrame(pendingReadyRafRef.current);
@@ -498,10 +565,28 @@ function ThreeForceGraphComponent({
         pendingReadyRafRef.current = 0;
         if (hasNotifiedReadyRef.current) return;
         hasNotifiedReadyRef.current = true;
+
+        // Start animation clocks cleanly on the exact frame the loader veil lifts
+        const revealNow = performance.now();
+        transition.startTime = revealNow;
+        if (motion.entranceGlide) {
+          motion.entranceGlide.startTime = revealNow;
+        }
         callbacksRef.current.onSceneReady?.();
+        triggerUpdate();
       });
       return;
     }
+
+    // Subsequent filter changes: smoothly morph surviving nodes & bloom newly visible ones
+    initMorphTransition(
+      transition,
+      state.displayData.nodes,
+      state.displayData.links,
+      registry,
+      motion.reducedMotion
+    );
+    triggerUpdate();
 
     if (pendingSettledRafRef.current) {
       window.cancelAnimationFrame(pendingSettledRafRef.current);
@@ -661,9 +746,8 @@ function ThreeForceGraphComponent({
         height={dimensions.height}
         graphData={displayData}
         backgroundColor="#000000"
-        warmupTicks={25}
-        cooldownTicks={1}
-        cooldownTime={1500}
+        warmupTicks={0}
+        cooldownTicks={0}
         onEngineTick={triggerUpdate}
         onEngineStop={handleEngineStop}
         nodeLabel={EMPTY_NODE_LABEL}

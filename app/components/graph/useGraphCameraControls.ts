@@ -15,6 +15,8 @@ export function createInitialCameraMotionState(): CameraMotionState {
     reducedMotion: false,
     lastInteractionAt: 0,
     lastOrbitFrameAt: 0,
+    orbitRamp: 0,
+    entranceGlide: null,
     lastPointerClient: null,
     pointerNorm: { x: 0, y: 0 },
     parallaxAnchor: { nx: 0, ny: 0 },
@@ -44,7 +46,12 @@ export function useGraphCameraControls({
   triggerUpdate,
 }: UseGraphCameraControlsParams) {
   const cancelActiveCameraTransition = useCallback(() => {
-    if (performance.now() >= (transitionUntilRef.current ?? 0)) return;
+    const motion = motionRef.current;
+    const hadGlide = Boolean(motion.entranceGlide?.active);
+    motion.entranceGlide = null;
+    motion.orbitRamp = 0;
+
+    if (!hadGlide && performance.now() >= (transitionUntilRef.current ?? 0)) return;
     transitionUntilRef.current = 0;
     const fg = fgRef.current;
     const camera = fg?.camera?.();
@@ -56,7 +63,7 @@ export function useGraphCameraControls({
         0
       );
     }
-  }, [fgRef, transitionUntilRef]);
+  }, [fgRef, motionRef, transitionUntilRef]);
 
   // Detect pointer capabilities & track viewport cursor movement for 3D parallax and idle-orbit pause
   useEffect(() => {
@@ -94,9 +101,11 @@ export function useGraphCameraControls({
     };
 
     const handlePointerDown = () => {
+      cancelActiveCameraTransition();
       motion.lastInteractionAt = performance.now();
       motion.isIdleOrbiting = false;
       motion.lastOrbitFrameAt = 0;
+      motion.orbitRamp = 0;
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });

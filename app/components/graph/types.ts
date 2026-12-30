@@ -62,6 +62,18 @@ export interface NodeRegistry {
   byId: Map<string, NodeSceneEntry>;
 }
 
+export interface CameraEntranceGlide {
+  active: boolean;
+  startTime: number;
+  durationMs: number;
+  lookAt: { x: number; y: number; z: number };
+  endDir: { x: number; y: number; z: number };
+  startDistance: number;
+  endDistance: number;
+  startYawOffset: number;
+  startPitchOffset: number;
+}
+
 export interface CameraMotionState {
   isDragging: boolean;
   isIdleOrbiting: boolean;
@@ -69,6 +81,10 @@ export interface CameraMotionState {
   reducedMotion: boolean;
   lastInteractionAt: number;
   lastOrbitFrameAt: number;
+  /** Smooth 0..1 velocity ramp for ambient idle orbit so drift eases in softly. */
+  orbitRamp: number;
+  /** Active curved spherical entrance glide on first load (aborts on any user input). */
+  entranceGlide: CameraEntranceGlide | null;
   lastPointerClient: { x: number; y: number } | null;
   pointerNorm: { x: number; y: number };
   parallaxAnchor: { nx: number; ny: number };

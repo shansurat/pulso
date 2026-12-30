@@ -9,46 +9,7 @@ import {
   readSnapshotGraphCache,
   writeGraphCache,
 } from '@/lib/graph-cache';
-import { forceSimulation, forceLink, forceManyBody, forceCenter } from 'd3-force-3d';
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function precompute3DLayout(nodes: any[], links: any[]) {
-  const simLinks = links
-    .filter(l => l.source && l.target && l.type !== 'MEMBER_OF')
-    .map(l => ({
-      source: typeof l.source === 'object' ? l.source.id : l.source,
-      target: typeof l.target === 'object' ? l.target.id : l.target,
-    }));
-
-  const simNodes = nodes.map(n => ({ id: n.id }));
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const sim = (forceSimulation as any)(simNodes, 3)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .force('link', (forceLink as any)(simLinks).id((d: any) => d.id).distance(35))
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .force('charge', (forceManyBody as any)().strength(-60))
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .force('center', (forceCenter as any)())
-    .stop();
-
-  for (let i = 0; i < 90; i++) sim.tick();
-
-  const coordsMap = new Map<string, { x: number; y: number; z: number }>();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  simNodes.forEach((sn: any) => {
-    coordsMap.set(sn.id, {
-      x: Math.round(sn.x * 10) / 10,
-      y: Math.round(sn.y * 10) / 10,
-      z: Math.round(sn.z * 10) / 10,
-    });
-  });
-
-  return nodes.map(n => {
-    const c = coordsMap.get(n.id);
-    return c ? { ...n, x: c.x, y: c.y, z: c.z } : n;
-  });
-}
+import { applyEquilibriumLayout } from '@/app/utils/graphPhysics';
 
 export async function fetchGraphDataForVisualization(options?: { bypassFreshCache?: boolean }) {
   if (!options?.bypassFreshCache) {
@@ -156,7 +117,11 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
 
     let finalNodes = nodes;
     try {
-      finalNodes = precompute3DLayout(nodes, links);
+      finalNodes = applyEquilibriumLayout(nodes, links, {
+        ticks: 160,
+        alphaDecay: 0.04,
+        roundCoords: true,
+      });
     } catch (e: unknown) {
       console.warn('Precomputing 3D layout failed, falling back:', e instanceof Error ? e.message : e);
     }

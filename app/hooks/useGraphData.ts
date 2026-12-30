@@ -13,6 +13,7 @@ import {
   collectNodeNeighborhood,
   getEndpointId,
 } from '../utils/graph';
+import { computeEquilibriumPositions } from '../utils/graphPhysics';
 
 export type { GraphData, GraphLink, GraphNode, LeagueOption, NodeStats };
 
@@ -359,6 +360,43 @@ export function useGraphData({
       source: getEndpointId(link.source),
       target: getEndpointId(link.target),
     }));
+
+    // 9. Compute a balanced equilibrium layout for focused filtered subsets (<= 420 nodes),
+    //    or preserve the converged server equilibrium coordinates on full/large views.
+    const isFilteredSubset =
+      selectedLeagues !== null ||
+      selectedYear !== 'All' ||
+      selectedMatchType !== 'All' ||
+      officialOnly ||
+      !showTeams;
+
+    if (isFilteredSubset && nodes.length > 0 && nodes.length <= 220) {
+      const subsetCoords = computeEquilibriumPositions(nodes, links, {
+        ticks: nodes.length <= 100 ? 110 : 85,
+        alphaDecay: 0.055,
+        preserveSeedPositions: true,
+      });
+      nodes = nodes.map(node => {
+        const c = subsetCoords.get(node.id);
+        if (!c) return node;
+        return {
+          ...node,
+          x: c.x,
+          y: c.y,
+          z: c.z,
+          targetX: c.x,
+          targetY: c.y,
+          targetZ: c.z,
+        };
+      });
+    } else {
+      nodes = nodes.map(node => ({
+        ...node,
+        targetX: node.x,
+        targetY: node.y,
+        targetZ: node.z,
+      }));
+    }
 
     return { nodes, links };
   }, [graphData, selectedLeagues, selectedYear, selectedMatchType, selectedFormats, officialOnly]);

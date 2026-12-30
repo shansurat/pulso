@@ -182,19 +182,11 @@ export function useGraphCamera({
     return () => window.clearTimeout(fallbackTimer);
   }, [selectedLeagues, frameMainCluster]);
 
-  // Smoothly reveal veil and glide camera down the optical axis into the settled main cluster
+  // Reveal veil once ThreeForceGraph has seeded the entrance unfurl & curved spherical camera glide
   const handleSceneReady = useCallback(() => {
+    hasInitiallyZoomedRef.current = true;
     onSceneReadyState();
-    if (!hasInitiallyZoomedRef.current && fgRef.current) {
-      hasInitiallyZoomedRef.current = true;
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      if (!reducedMotion) {
-        frameMainCluster(1100, true);
-      }
-    }
-  }, [frameMainCluster, onSceneReadyState]);
+  }, [onSceneReadyState]);
 
   const fitView = useCallback(() => {
     if (!fgRef.current) return;
@@ -207,27 +199,31 @@ export function useGraphCamera({
   const focusNode = useCallback(
     (node: GraphNode, nodeById: Map<string, GraphNode>, links: GraphLink[]) => {
       const fg = fgRef.current;
+      const targetX = typeof node.targetX === 'number' ? node.targetX : node.x;
+      const targetY = typeof node.targetY === 'number' ? node.targetY : node.y;
+      const targetZ = typeof node.targetZ === 'number' ? node.targetZ : node.z;
+
       if (
         !fg?.cameraPosition ||
-        node.x === undefined ||
-        node.y === undefined ||
-        node.z === undefined
+        targetX === undefined ||
+        targetY === undefined ||
+        targetZ === undefined
       ) {
         return;
       }
 
       const { neighborIds } = collectNodeNeighborhood(node.id, nodeById, links);
-      const targetX = node.x;
-      const targetY = node.y;
-      const targetZ = node.z;
 
       let maxDistSq = 0;
       neighborIds.forEach((id) => {
         const n = nodeById.get(id);
-        if (n && n.x !== undefined && n.y !== undefined && n.z !== undefined) {
-          const dx = n.x - targetX;
-          const dy = n.y - targetY;
-          const dz = n.z - targetZ;
+        const nx = n ? (typeof n.targetX === 'number' ? n.targetX : n.x) : undefined;
+        const ny = n ? (typeof n.targetY === 'number' ? n.targetY : n.y) : undefined;
+        const nz = n ? (typeof n.targetZ === 'number' ? n.targetZ : n.z) : undefined;
+        if (nx !== undefined && ny !== undefined && nz !== undefined) {
+          const dx = nx - targetX;
+          const dy = ny - targetY;
+          const dz = nz - targetZ;
           const distSq = dx * dx + dy * dy + dz * dz;
           if (distSq > maxDistSq) maxDistSq = distSq;
         }
