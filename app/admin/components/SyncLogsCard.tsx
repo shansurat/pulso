@@ -23,81 +23,79 @@ export function SyncLogsCard({ logs, error }: SyncLogsCardProps) {
   );
 
   return (
-    <section className="bg-[#0d0d0d] border border-neutral-800 rounded-none flex flex-col">
-      <div className="px-5 py-3 border-b border-neutral-800/80 flex items-center justify-between gap-2">
-        <h2 className="text-[10px] uppercase tracking-widest text-neutral-300 font-semibold">
-          Recent Sync Logs
+    <section className="flex flex-col">
+      <div className="pb-2.5 border-b border-neutral-800/80 mb-1 flex items-center justify-between gap-3">
+        <h2 className="text-[10px] uppercase tracking-widest text-neutral-400 font-semibold">
+          Sync Logs
         </h2>
 
-        <div className="flex items-center bg-neutral-950 border border-neutral-800 p-0.5 rounded-none">
+        <div className="flex items-center gap-4 text-[10px] font-mono uppercase tracking-wider font-semibold">
           <button
             type="button"
             onClick={() => setFilter('all')}
             aria-pressed={filter === 'all'}
-            className={`px-2 py-0.5 rounded-none text-[9px] font-mono uppercase tracking-wider font-semibold transition-colors cursor-pointer ${
-              filter === 'all'
-                ? 'bg-neutral-800 text-white'
-                : 'text-neutral-500 hover:text-neutral-300'
+            className={`transition-colors cursor-pointer ${
+              filter === 'all' ? 'text-white' : 'text-neutral-500 hover:text-neutral-300'
             }`}
           >
-            All ({logs.length})
+            All
           </button>
           <button
             type="button"
             onClick={() => setFilter('errors')}
             aria-pressed={filter === 'errors'}
-            className={`px-2 py-0.5 rounded-none text-[9px] font-mono uppercase tracking-wider font-semibold transition-colors cursor-pointer ${
+            className={`transition-colors cursor-pointer ${
               filter === 'errors'
-                ? 'bg-neutral-800 text-[#f87171]'
+                ? 'text-[#f87171]'
                 : errorCount > 0
                   ? 'text-[#f87171]/70 hover:text-[#f87171]'
                   : 'text-neutral-500 hover:text-neutral-300'
             }`}
           >
-            Errors ({errorCount})
+            Errors{errorCount > 0 ? ` ${errorCount}` : ''}
           </button>
         </div>
       </div>
 
       {error ? (
-        <div className="p-5">
-          <div className="px-3.5 py-2.5 bg-[#f87171]/5 border border-[#f87171]/30 rounded-none font-mono text-[11px] text-[#f87171] leading-relaxed">
-            {error}
-          </div>
-        </div>
+        <p className="mt-4 border-l-2 border-[#f87171] pl-3 font-mono text-[11px] text-[#f87171] leading-relaxed">
+          {error}
+        </p>
       ) : (
         <div className="flex-1 overflow-y-auto max-h-[420px] custom-scrollbar">
           {visibleLogs.length === 0 ? (
-            <div className="p-5 text-xs font-mono text-neutral-600">
-              {filter === 'errors' ? 'No failed sync operations in recent logs.' : 'No sync logs found.'}
+            <div className="py-4 text-xs font-mono text-neutral-600">
+              {filter === 'errors' ? 'No errors' : 'No logs'}
             </div>
           ) : (
             <ul className="divide-y divide-neutral-900">
               {visibleLogs.map((log) => {
                 const isOk = log.status === 'SUCCESS';
                 return (
-                  <li key={log.id} className="px-5 py-3 flex flex-col gap-1 hover:bg-neutral-950/60 transition-colors">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-mono text-neutral-100 truncate">
+                  <li key={log.id} className="py-3 flex flex-col gap-1">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-mono text-neutral-200 truncate">
                         <span className="font-semibold">{log.operation_type}</span>
-                        <span className="text-neutral-600"> / </span>
+                        <span className="text-neutral-700 mx-1.5">&middot;</span>
                         <span className="text-neutral-400">{log.table_name}</span>
                       </span>
                       <span
-                        className={`px-1.5 py-0.5 border rounded-none text-[9px] font-mono uppercase tracking-wider font-semibold shrink-0 ${
-                          isOk
-                            ? 'border-[#4ade80]/30 bg-[#4ade80]/10 text-[#4ade80]'
-                            : 'border-[#f87171]/30 bg-[#f87171]/10 text-[#f87171]'
+                        className={`text-[10px] font-mono uppercase tracking-wider font-semibold shrink-0 ${
+                          isOk ? 'text-[#4ade80]' : 'text-[#f87171]'
                         }`}
                       >
                         {log.status}
                       </span>
                     </div>
 
-                    <div className="text-[10px] font-mono tabular-nums text-neutral-500 flex items-center justify-between gap-2">
-                      <span className="truncate" title={log.record_id ?? 'Batch operation'}>
-                        {log.record_id ? `id:${log.record_id}` : 'batch / all records'}
-                      </span>
+                    <div className="text-[10px] font-mono tabular-nums flex items-center justify-between gap-3">
+                      {log.record_id ? (
+                        <span className="text-neutral-500 truncate" title={log.record_id}>
+                          {log.record_id}
+                        </span>
+                      ) : (
+                        <span />
+                      )}
                       <span
                         className="shrink-0 text-neutral-600"
                         title={log.created_at}
@@ -109,7 +107,7 @@ export function SyncLogsCard({ logs, error }: SyncLogsCardProps) {
 
                     {log.error_message && (
                       <p
-                        className={`text-[11px] font-mono mt-1 leading-relaxed break-words ${
+                        className={`text-[11px] font-mono mt-0.5 leading-relaxed break-words ${
                           isOk ? 'text-neutral-500' : 'text-[#f87171]'
                         }`}
                       >

@@ -11,26 +11,26 @@ export default async function LoginPage({
 
   return (
     <div className="flex items-center justify-center min-h-screen bg-black text-white font-sans p-6">
-      <div className="w-full max-w-sm bg-[#0d0d0d] border border-neutral-800 rounded-none p-7">
+      <div className="w-full max-w-xs border border-neutral-800 bg-[#0a0a0a] rounded-none p-7">
         <form className="flex flex-col w-full">
-          <div className="flex flex-col items-center pb-6 mb-6 border-b border-neutral-800/80">
-            <h1 className="text-base font-bold text-[#EFEFEF] tracking-widest uppercase leading-none mb-1.5">
+          <div className="flex items-baseline justify-between pb-5 mb-6 border-b border-neutral-800/80">
+            <h1 className="text-sm font-bold text-[#EFEFEF] tracking-widest uppercase leading-none">
               pulso
             </h1>
-            <p className="text-neutral-500 text-[9px] font-mono tracking-[0.22em] uppercase">
-              Admin Control Plane
-            </p>
+            <span className="text-neutral-500 text-[10px] font-mono tracking-[0.2em] uppercase">
+              Admin
+            </span>
           </div>
 
           <label
             className="text-[9px] text-neutral-500 uppercase tracking-widest font-semibold mb-1.5"
             htmlFor="email"
           >
-            Email Address
+            Email
           </label>
           <input
             id="email"
-            className="rounded-none px-3 py-2 bg-neutral-950 border border-neutral-800 mb-4 text-neutral-200 text-xs focus:text-white focus:outline-none focus:border-neutral-600 placeholder-neutral-600 transition-colors"
+            className="rounded-none px-3 py-2 bg-black border border-neutral-800 mb-4 text-neutral-200 text-xs focus:text-white focus:outline-none focus:border-neutral-500 placeholder-neutral-600 transition-colors"
             name="email"
             placeholder="you@example.com"
             required
@@ -46,7 +46,7 @@ export default async function LoginPage({
           </label>
           <input
             id="password"
-            className="rounded-none px-3 py-2 bg-neutral-950 border border-neutral-800 mb-6 text-neutral-200 text-xs focus:text-white focus:outline-none focus:border-neutral-600 placeholder-neutral-600 transition-colors"
+            className="rounded-none px-3 py-2 bg-black border border-neutral-800 mb-6 text-neutral-200 text-xs focus:text-white focus:outline-none focus:border-neutral-500 placeholder-neutral-600 transition-colors"
             name="password"
             placeholder="••••••••"
             required
@@ -56,23 +56,24 @@ export default async function LoginPage({
 
           <button
             formAction={login}
-            className="w-full bg-neutral-200 hover:bg-white text-black border border-neutral-200 rounded-none py-2.5 text-[10px] font-semibold uppercase tracking-widest transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500"
+            className="w-full bg-neutral-200 hover:bg-white text-black border border-neutral-200 rounded-none py-2 text-[10px] font-semibold uppercase tracking-widest transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500"
           >
             Sign In
           </button>
 
           {message && (
-            <p className="mt-4 p-3 bg-[#f87171]/10 border border-[#f87171]/30 text-[#f87171] text-[11px] text-center rounded-none font-mono">
+            <p className="mt-4 border-l-2 border-[#f87171] pl-3 py-0.5 text-[#f87171] text-[11px] font-mono">
               {message}
             </p>
           )}
 
           <Link
             href="/"
-            className="inline-flex items-center justify-center gap-1.5 text-[10px] text-neutral-500 hover:text-neutral-200 uppercase tracking-wider mt-6 pt-5 border-t border-neutral-900 transition-colors"
+            prefetch={false}
+            className="inline-flex items-center gap-1.5 text-[10px] text-neutral-500 hover:text-neutral-200 uppercase tracking-wider mt-6 pt-4 border-t border-neutral-900 transition-colors"
           >
             <ArrowLeft className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-            <span>Back to Graph</span>
+            <span>Graph</span>
           </Link>
         </form>
       </div>
