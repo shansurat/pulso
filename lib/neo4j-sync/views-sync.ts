@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getNeo4jSession, toJsNumber } from '@/lib/neo4j';
+import { formatNeo4jError, toJsNumber, withNeo4jSession } from '@/lib/neo4j';
 import { BATCH_SIZE, type ViewRefreshSummary } from './types';
 import {
   chunkArray,
@@ -49,7 +49,11 @@ export async function computeCombatantViewsFromSupabase(
   if (battleIds.length === 0) return viewsByCombatant;
 
   const [{ data: battlesData, error: bErr }, { data: allPartsData, error: apErr }] = await Promise.all([
-    supabase.from('battles').select('id, view_count').in('id', battleIds),
+    supabase
+      .from('battles')
+      .select('id, view_count')
+      .eq('status', 'published')
+      .in('id', battleIds),
     supabase
       .from('battle_participants')
       .select('battle_id, emcee_id, team_side')
@@ -149,89 +153,94 @@ export async function refreshAllViewCounts(options?: {
         accumulateBattleViewsForSides(sides, bViews, combatantViews, false);
       }
 
-      const session = getNeo4jSession('WRITE');
-      try {
-        // Read current view counts sequentially in a single read transaction to avoid redundant writes
-        const { existingBattleViews, existingCombatantViews } = await session.executeRead(
-          async (tx) => {
-            const bRes = await tx.run(`MATCH (b:Battle) RETURN b.id AS id, b.view_count AS viewCount`);
-            const eRes = await tx.run(`MATCH (e:Emcee) RETURN e.id AS id, e.total_views AS totalViews`);
+      const { battlesUpdated, combatantsUpdated } = await withNeo4jSession(
+        'WRITE',
+        async (session) => {
+          // Read current view counts sequentially in a single read transaction to avoid redundant writes
+          const { existingBattleViews, existingCombatantViews } = await session.executeRead(
+            async (tx) => {
+              const bRes = await tx.run(`MATCH (b:Battle) RETURN b.id AS id, b.view_count AS viewCount`);
+              const eRes = await tx.run(`MATCH (e:Emcee) RETURN e.id AS id, e.total_views AS totalViews`);
 
-            const bMap = new Map<string, number | null>();
-            for (const rec of bRes.records) {
-              bMap.set(rec.get('id') as string, toJsNumber(rec.get('viewCount')));
+              const bMap = new Map<string, number | null>();
+              for (const rec of bRes.records) {
+                bMap.set(rec.get('id') as string, toJsNumber(rec.get('viewCount')));
+              }
+
+              const eMap = new Map<string, number | null>();
+              for (const rec of eRes.records) {
+                eMap.set(rec.get('id') as string, toJsNumber(rec.get('totalViews')));
+              }
+
+              return { existingBattleViews: bMap, existingCombatantViews: eMap };
             }
+          );
 
-            const eMap = new Map<string, number | null>();
-            for (const rec of eRes.records) {
-              eMap.set(rec.get('id') as string, toJsNumber(rec.get('totalViews')));
+          const changedBattleRows: Array<{ id: string; view_count: number }> = [];
+          for (const [id, view_count] of battleViewsMap.entries()) {
+            if (existingBattleViews.has(id) && existingBattleViews.get(id) !== view_count) {
+              changedBattleRows.push({ id, view_count });
             }
-
-            return { existingBattleViews: bMap, existingCombatantViews: eMap };
           }
-        );
 
-        const changedBattleRows: Array<{ id: string; view_count: number }> = [];
-        for (const [id, view_count] of battleViewsMap.entries()) {
-          if (existingBattleViews.has(id) && existingBattleViews.get(id) !== view_count) {
-            changedBattleRows.push({ id, view_count });
+          for (const batch of chunkArray(changedBattleRows, BATCH_SIZE)) {
+            await session.executeWrite((tx) =>
+              tx.run(
+                `
+                UNWIND $rows AS row
+                MATCH (b:Battle {id: row.id})
+                SET b.view_count = row.view_count
+                `,
+                { rows: batch }
+              )
+            );
           }
-        }
 
-        for (const batch of chunkArray(changedBattleRows, BATCH_SIZE)) {
-          await session.executeWrite((tx) =>
-            tx.run(
-              `
-              UNWIND $rows AS row
-              MATCH (b:Battle {id: row.id})
-              SET b.view_count = row.view_count
-              `,
-              { rows: batch }
-            )
-          );
-        }
-
-        const changedCombatantRows: Array<{ id: string; total_views: number }> = [];
-        for (const [id, total_views] of combatantViews.entries()) {
-          if (existingCombatantViews.has(id) && existingCombatantViews.get(id) !== total_views) {
-            changedCombatantRows.push({ id, total_views });
+          const changedCombatantRows: Array<{ id: string; total_views: number }> = [];
+          for (const [id, total_views] of combatantViews.entries()) {
+            if (existingCombatantViews.has(id) && existingCombatantViews.get(id) !== total_views) {
+              changedCombatantRows.push({ id, total_views });
+            }
           }
+
+          for (const batch of chunkArray(changedCombatantRows, BATCH_SIZE)) {
+            await session.executeWrite((tx) =>
+              tx.run(
+                `
+                UNWIND $rows AS row
+                MATCH (e:Emcee {id: row.id})
+                SET e.total_views = row.total_views
+                `,
+                { rows: batch }
+              )
+            );
+          }
+
+          return {
+            battlesUpdated: changedBattleRows.length,
+            combatantsUpdated: changedCombatantRows.length,
+          };
         }
+      );
 
-        for (const batch of chunkArray(changedCombatantRows, BATCH_SIZE)) {
-          await session.executeWrite((tx) =>
-            tx.run(
-              `
-              UNWIND $rows AS row
-              MATCH (e:Emcee {id: row.id})
-              SET e.total_views = row.total_views
-              `,
-              { rows: batch }
-            )
-          );
-        }
+      await writeSyncLog(supabase, {
+        table_name: 'battles',
+        operation_type: 'REFRESH_VIEWS',
+        status: 'SUCCESS',
+      });
 
-        await writeSyncLog(supabase, {
-          table_name: 'battles',
-          operation_type: 'REFRESH_VIEWS',
-          status: 'SUCCESS',
-        });
+      const cacheRefreshed = await refreshVisualizationCache();
 
-        const cacheRefreshed = await refreshVisualizationCache();
-
-        return {
-          ok: true,
-          durationMs: Date.now() - startMs,
-          battlesUpdated: changedBattleRows.length,
-          combatantsUpdated: changedCombatantRows.length,
-          cacheRefreshed,
-        };
-      } finally {
-        await session.close();
-      }
+      return {
+        ok: true,
+        durationMs: Date.now() - startMs,
+        battlesUpdated,
+        combatantsUpdated,
+        cacheRefreshed,
+      };
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'View refresh failed';
+    const message = formatNeo4jError(err, 'View refresh failed');
     await writeSyncLog(supabase, {
       table_name: 'battles',
       operation_type: 'REFRESH_VIEWS',

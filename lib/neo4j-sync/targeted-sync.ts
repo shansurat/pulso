@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Session } from 'neo4j-driver';
-import { getNeo4jSession } from '@/lib/neo4j';
+import { formatNeo4jError, withNeo4jSession } from '@/lib/neo4j';
 import {
   BATTLES_SELECT,
   EMCEES_SELECT,
@@ -10,6 +10,7 @@ import {
   type EmceeRow,
   type EventRow,
   type ParticipantRow,
+  type TargetedSyncOptions,
   type TargetedSyncSummary,
   type TeamSpec,
 } from './types';
@@ -17,7 +18,7 @@ import {
   findRecordByIdOrSlug,
   refreshVisualizationCache,
   requireClients,
-  withSyncLock,
+  withEntitySyncLock,
   writeSyncLog,
 } from './infra';
 import {
@@ -34,7 +35,7 @@ type TargetedEntityType = 'battle' | 'emcee' | 'event';
 interface TargetedSyncOutcome {
   entityId: string;
   label: string;
-  action: 'upserted' | 'deleted';
+  action: 'upserted' | 'deleted' | 'skipped';
   operationType: string;
 }
 
@@ -47,18 +48,85 @@ const ENTITY_META: Record<
   event: { table: 'events', title: 'Event', defaultOp: 'SYNC_EVENT' },
 };
 
+async function pruneOrphanedTeams(session: Session): Promise<void> {
+  await session.executeWrite((tx) =>
+    tx.run(`
+      MATCH (t:Team)
+      WHERE NOT t:KeepAlive
+      OPTIONAL MATCH (m:Emcee)-[:MEMBER_OF]->(t)
+      WITH t, count(m) AS memberCount
+      WHERE memberCount < 2 OR NOT (t)-[:DEFEATED|BATTLED]-()
+      DETACH DELETE t
+    `)
+  );
+}
+
+async function getBattleCombatantIdsInNeo4j(
+  session: Session,
+  battleId: string
+): Promise<string[]> {
+  const res = await session.executeRead((tx) =>
+    tx.run(
+      `
+      MATCH (c:Emcee)-[r:DEFEATED|BATTLED {battle_id: $battleId}]-(:Emcee)
+      RETURN DISTINCT c.id AS id
+      `,
+      { battleId }
+    )
+  );
+  return res.records.map((rec) => rec.get('id') as string).filter(Boolean);
+}
+
+function expandCombatantIdsWithTeamMembers(ids: Iterable<string>): string[] {
+  const expanded = new Set<string>();
+  for (const id of ids) {
+    if (!id) continue;
+    expanded.add(id);
+    if (id.startsWith('team_')) {
+      for (const mId of id.slice('team_'.length).split('_')) {
+        if (mId) expanded.add(mId);
+      }
+    }
+  }
+  return Array.from(expanded);
+}
+
+async function syncTotalViewsToNeo4j(
+  session: Session,
+  viewsMap: Map<string, number>
+): Promise<void> {
+  if (viewsMap.size === 0) return;
+  const rows = Array.from(viewsMap.entries()).map(([id, total_views]) => ({
+    id,
+    total_views,
+  }));
+  await session.executeWrite((tx) =>
+    tx.run(
+      `
+      UNWIND $rows AS row
+      MATCH (e:Emcee {id: row.id})
+      SET e.total_views = row.total_views
+      `,
+      { rows }
+    )
+  );
+}
+
 async function runTargetedSync(
   entityType: TargetedEntityType,
   idOrSlug: string,
+  options: TargetedSyncOptions | undefined,
   executor: (
     supabase: SupabaseClient,
     session: Session,
-    target: string
+    target: string,
+    opts: TargetedSyncOptions
   ) => Promise<TargetedSyncOutcome>
 ): Promise<TargetedSyncSummary> {
   const startMs = Date.now();
   const meta = ENTITY_META[entityType];
   const target = idOrSlug.trim();
+  const resolvedOpts: TargetedSyncOptions = options ?? {};
 
   if (!target) {
     return {
@@ -66,7 +134,7 @@ async function runTargetedSync(
       entityType,
       entityId: '',
       label: '',
-      action: 'upserted',
+      action: 'skipped',
       durationMs: 0,
       cacheRefreshed: false,
       error: `${meta.title} ID or slug is required`,
@@ -82,7 +150,7 @@ async function runTargetedSync(
       entityType,
       entityId: target,
       label: target,
-      action: 'upserted',
+      action: 'skipped',
       durationMs: Date.now() - startMs,
       cacheRefreshed: false,
       error: err instanceof Error ? err.message : 'Configuration error',
@@ -90,35 +158,46 @@ async function runTargetedSync(
   }
 
   try {
-    return await withSyncLock(async () => {
-      const session = getNeo4jSession('WRITE');
-      try {
-        const outcome = await executor(supabase, session, target);
+    return await withEntitySyncLock(`${entityType}:${target}`, async () => {
+      const outcome = await withNeo4jSession('WRITE', (session) =>
+        executor(supabase, session, target, resolvedOpts)
+      );
 
-        await writeSyncLog(supabase, {
-          table_name: meta.table,
-          operation_type: outcome.operationType,
-          status: 'SUCCESS',
-          record_id: outcome.entityId,
-        });
-
-        const cacheRefreshed = await refreshVisualizationCache();
-
+      if (outcome.action === 'skipped') {
         return {
           ok: true,
           entityType,
           entityId: outcome.entityId,
           label: outcome.label,
-          action: outcome.action,
+          action: 'skipped',
           durationMs: Date.now() - startMs,
-          cacheRefreshed,
+          cacheRefreshed: false,
         };
-      } finally {
-        await session.close();
       }
+
+      await writeSyncLog(supabase, {
+        table_name: meta.table,
+        operation_type: outcome.operationType,
+        status: 'SUCCESS',
+        record_id: outcome.entityId,
+      });
+
+      const cacheRefreshed = resolvedOpts.skipCacheRefresh
+        ? false
+        : await refreshVisualizationCache();
+
+      return {
+        ok: true,
+        entityType,
+        entityId: outcome.entityId,
+        label: outcome.label,
+        action: outcome.action,
+        durationMs: Date.now() - startMs,
+        cacheRefreshed,
+      };
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : `Targeted ${entityType} sync failed`;
+    const message = formatNeo4jError(err, `Targeted ${entityType} sync failed`);
     await writeSyncLog(supabase, {
       table_name: meta.table,
       operation_type: meta.defaultOp,
@@ -131,7 +210,7 @@ async function runTargetedSync(
       entityType,
       entityId: target,
       label: target,
-      action: 'upserted',
+      action: 'skipped',
       durationMs: Date.now() - startMs,
       cacheRefreshed: false,
       error: message,
@@ -140,8 +219,11 @@ async function runTargetedSync(
 }
 
 /** Syncs a single Battle (by UUID or slug) and all affected edges, teams, and view totals. */
-export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSummary> {
-  return runTargetedSync('battle', battleIdOrSlug, async (supabase, session, target) => {
+export function syncSingleBattle(
+  battleIdOrSlug: string,
+  options?: TargetedSyncOptions
+): Promise<TargetedSyncSummary> {
+  return runTargetedSync('battle', battleIdOrSlug, options, async (supabase, session, target, opts) => {
     const battle = await findRecordByIdOrSlug<BattleRow>(
       supabase,
       'battles',
@@ -149,27 +231,54 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
       target
     );
 
-    if (!battle) {
+    const isPublished = battle?.status === 'published';
+
+    if (!battle || !isPublished) {
+      const lookupId = battle?.id ?? target;
       const existing = await session.executeRead((tx) =>
-        tx.run(`MATCH (b:Battle {id: $id}) RETURN b.id AS id LIMIT 1`, { id: target })
+        tx.run(`MATCH (b:Battle {id: $id}) RETURN b.id AS id LIMIT 1`, { id: lookupId })
       );
+
       if (existing.records.length > 0) {
+        const previousCombatants = await getBattleCombatantIdsInNeo4j(session, lookupId);
+
         await session.executeWrite(async (tx) => {
           await tx.run(
             `MATCH (:Emcee)-[r:DEFEATED|BATTLED {battle_id: $id}]-(:Emcee) DELETE r`,
-            { id: target }
+            { id: lookupId }
           );
-          await tx.run(`MATCH (b:Battle {id: $id}) DETACH DELETE b`, { id: target });
+          await tx.run(`MATCH (b:Battle {id: $id}) DETACH DELETE b`, { id: lookupId });
         });
+
+        await pruneOrphanedTeams(session);
+
+        const refreshIds = expandCombatantIdsWithTeamMembers(previousCombatants);
+        if (refreshIds.length > 0) {
+          const recomputedViews = await computeCombatantViewsFromSupabase(supabase, refreshIds);
+          await syncTotalViewsToNeo4j(session, recomputedViews);
+        }
+
         return {
-          entityId: target,
-          label: target,
+          entityId: lookupId,
+          label: battle?.name || battle?.slug || lookupId,
           action: 'deleted',
-          operationType: 'SYNC_BATTLE_DELETE',
+          operationType: battle ? 'SYNC_BATTLE_UNPUBLISH' : 'SYNC_BATTLE_DELETE',
         };
       }
-      throw new Error(`Battle not found for id or slug "${target}"`);
+
+      if (!battle && !opts.ignoreMissing) {
+        throw new Error(`Battle not found for id or slug "${target}"`);
+      }
+
+      return {
+        entityId: lookupId,
+        label: battle?.name || battle?.slug || lookupId,
+        action: 'skipped',
+        operationType: 'SYNC_BATTLE',
+      };
     }
+
+    const previousCombatants = await getBattleCombatantIdsInNeo4j(session, battle.id);
 
     const { data: participants, error: pErr } = await supabase
       .from('battle_participants')
@@ -185,7 +294,11 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
 
     const [emceesRes, eventRes] = await Promise.all([
       emceeIds.length > 0
-        ? supabase.from('emcees').select(EMCEES_SELECT).in('id', emceeIds)
+        ? supabase
+            .from('emcees')
+            .select(EMCEES_SELECT)
+            .eq('status', 'published')
+            .in('id', emceeIds)
         : Promise.resolve({ data: [], error: null }),
       battle.event_id
         ? supabase
@@ -201,6 +314,7 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
 
     const emceesList = (emceesRes.data ?? []) as EmceeRow[];
     const emceesMap = new Map(emceesList.map((e) => [e.id, e]));
+    const publishedEvent = eventRes.data?.status === 'published' ? eventRes.data : null;
     const teamsMap = new Map<string, TeamSpec>();
     const dummyViews = new Map<string, number>();
 
@@ -213,16 +327,18 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
       Number(battle.view_count) || 0
     );
 
-    const affectedCombatants = Array.from(
-      new Set([...emceeIds, ...Array.from(teamsMap.keys())])
-    );
+    const affectedCombatants = expandCombatantIdsWithTeamMembers([
+      ...emceesList.map((e) => e.id),
+      ...teamsMap.keys(),
+      ...previousCombatants,
+    ]);
     const computedViews = await computeCombatantViewsFromSupabase(supabase, affectedCombatants);
 
-    if (eventRes.data) {
+    if (publishedEvent) {
       await session.executeWrite((tx) =>
         tx.run(`MERGE (ev:Event {id: $id}) SET ev += $props`, {
-          id: eventRes.data!.id,
-          props: buildEventProps(eventRes.data!),
+          id: publishedEvent.id,
+          props: buildEventProps(publishedEvent),
         })
       );
     }
@@ -259,16 +375,16 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
         WHERE $eventId IS NULL OR ev.id <> $eventId
         DELETE r
         `,
-        { battleId: battle.id, eventId: battle.event_id ?? null }
+        { battleId: battle.id, eventId: publishedEvent?.id ?? null }
       );
 
-      if (eventRes.data) {
+      if (publishedEvent) {
         await tx.run(
           `
           MATCH (b:Battle {id: $battleId}), (ev:Event {id: $eventId})
           MERGE (b)-[:HELD_AT]->(ev)
           `,
-          { battleId: battle.id, eventId: eventRes.data.id }
+          { battleId: battle.id, eventId: publishedEvent.id }
         );
       }
 
@@ -302,6 +418,18 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
       }
     });
 
+    await pruneOrphanedTeams(session);
+
+    // Refresh total_views for any previously attached combatants removed from this battle
+    const currentSet = new Set([...emceesList.map((e) => e.id), ...teamsMap.keys()]);
+    const removedCombatantViews = new Map<string, number>();
+    for (const prevId of expandCombatantIdsWithTeamMembers(previousCombatants)) {
+      if (!currentSet.has(prevId) && computedViews.has(prevId)) {
+        removedCombatantViews.set(prevId, computedViews.get(prevId) || 0);
+      }
+    }
+    await syncTotalViewsToNeo4j(session, removedCombatantViews);
+
     return {
       entityId: battle.id,
       label: battle.name || battle.slug || battle.id,
@@ -312,8 +440,11 @@ export function syncSingleBattle(battleIdOrSlug: string): Promise<TargetedSyncSu
 }
 
 /** Syncs a single Emcee (by UUID or slug) including avatar URL and total_views. */
-export function syncSingleEmcee(emceeIdOrSlug: string): Promise<TargetedSyncSummary> {
-  return runTargetedSync('emcee', emceeIdOrSlug, async (supabase, session, target) => {
+export function syncSingleEmcee(
+  emceeIdOrSlug: string,
+  options?: TargetedSyncOptions
+): Promise<TargetedSyncSummary> {
+  return runTargetedSync('emcee', emceeIdOrSlug, options, async (supabase, session, target, opts) => {
     const emcee = await findRecordByIdOrSlug<EmceeRow>(
       supabase,
       'emcees',
@@ -321,24 +452,40 @@ export function syncSingleEmcee(emceeIdOrSlug: string): Promise<TargetedSyncSumm
       target
     );
 
-    if (!emcee) {
+    const isPublished = emcee?.status === 'published';
+
+    if (!emcee || !isPublished) {
+      const lookupId = emcee?.id ?? target;
       const existing = await session.executeRead((tx) =>
         tx.run(`MATCH (e:Emcee {id: $id}) WHERE NOT e:Team RETURN e.id AS id LIMIT 1`, {
-          id: target,
+          id: lookupId,
         })
       );
+
       if (existing.records.length > 0) {
         await session.executeWrite((tx) =>
-          tx.run(`MATCH (e:Emcee {id: $id}) WHERE NOT e:Team DETACH DELETE e`, { id: target })
+          tx.run(`MATCH (e:Emcee {id: $id}) WHERE NOT e:Team DETACH DELETE e`, { id: lookupId })
         );
+        await pruneOrphanedTeams(session);
+
         return {
-          entityId: target,
-          label: target,
+          entityId: lookupId,
+          label: emcee?.stage_name || emcee?.slug || lookupId,
           action: 'deleted',
-          operationType: 'SYNC_EMCEE_DELETE',
+          operationType: emcee ? 'SYNC_EMCEE_UNPUBLISH' : 'SYNC_EMCEE_DELETE',
         };
       }
-      throw new Error(`Emcee not found for id or slug "${target}"`);
+
+      if (!emcee && !opts.ignoreMissing) {
+        throw new Error(`Emcee not found for id or slug "${target}"`);
+      }
+
+      return {
+        entityId: lookupId,
+        label: emcee?.stage_name || emcee?.slug || lookupId,
+        action: 'skipped',
+        operationType: 'SYNC_EMCEE',
+      };
     }
 
     const viewsMap = await computeCombatantViewsFromSupabase(supabase, [emcee.id]);
@@ -358,8 +505,11 @@ export function syncSingleEmcee(emceeIdOrSlug: string): Promise<TargetedSyncSumm
 }
 
 /** Syncs a single Event (by UUID or slug). */
-export function syncSingleEvent(eventIdOrSlug: string): Promise<TargetedSyncSummary> {
-  return runTargetedSync('event', eventIdOrSlug, async (supabase, session, target) => {
+export function syncSingleEvent(
+  eventIdOrSlug: string,
+  options?: TargetedSyncOptions
+): Promise<TargetedSyncSummary> {
+  return runTargetedSync('event', eventIdOrSlug, options, async (supabase, session, target, opts) => {
     const ev = await findRecordByIdOrSlug<EventRow>(
       supabase,
       'events',
@@ -367,22 +517,37 @@ export function syncSingleEvent(eventIdOrSlug: string): Promise<TargetedSyncSumm
       target
     );
 
-    if (!ev) {
+    const isPublished = ev?.status === 'published';
+
+    if (!ev || !isPublished) {
+      const lookupId = ev?.id ?? target;
       const existing = await session.executeRead((tx) =>
-        tx.run(`MATCH (ev:Event {id: $id}) RETURN ev.id AS id LIMIT 1`, { id: target })
+        tx.run(`MATCH (ev:Event {id: $id}) RETURN ev.id AS id LIMIT 1`, { id: lookupId })
       );
+
       if (existing.records.length > 0) {
         await session.executeWrite((tx) =>
-          tx.run(`MATCH (ev:Event {id: $id}) DETACH DELETE ev`, { id: target })
+          tx.run(`MATCH (ev:Event {id: $id}) DETACH DELETE ev`, { id: lookupId })
         );
+
         return {
-          entityId: target,
-          label: target,
+          entityId: lookupId,
+          label: ev?.event_name || ev?.slug || lookupId,
           action: 'deleted',
-          operationType: 'SYNC_EVENT_DELETE',
+          operationType: ev ? 'SYNC_EVENT_UNPUBLISH' : 'SYNC_EVENT_DELETE',
         };
       }
-      throw new Error(`Event not found for id or slug "${target}"`);
+
+      if (!ev && !opts.ignoreMissing) {
+        throw new Error(`Event not found for id or slug "${target}"`);
+      }
+
+      return {
+        entityId: lookupId,
+        label: ev?.event_name || ev?.slug || lookupId,
+        action: 'skipped',
+        operationType: 'SYNC_EVENT',
+      };
     }
 
     await session.executeWrite((tx) =>

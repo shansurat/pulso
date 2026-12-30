@@ -285,6 +285,13 @@ export async function runTargetedSyncAction(
     };
   }
 
+  if (summary.action === 'skipped') {
+    return {
+      ok: true,
+      message: `${entityType.toUpperCase()} "${summary.label}" skipped (not published and not in Neo4j).`,
+    };
+  }
+
   return {
     ok: true,
     message: `${entityType.toUpperCase()} "${summary.label}" ${summary.action} in ${(summary.durationMs / 1000).toFixed(1)}s.`,

@@ -126,12 +126,19 @@ export interface ViewRefreshSummary {
   error?: string;
 }
 
+export interface TargetedSyncOptions {
+  /** Skip synchronous 3D layout rebuild so webhook callers can run coalesced background refresh. */
+  skipCacheRefresh?: boolean;
+  /** Treat absent or unpublished records not in Neo4j as a clean no-op instead of throwing. */
+  ignoreMissing?: boolean;
+}
+
 export interface TargetedSyncSummary {
   ok: boolean;
   entityType: 'battle' | 'emcee' | 'event';
   entityId: string;
   label: string;
-  action: 'upserted' | 'deleted';
+  action: 'upserted' | 'deleted' | 'skipped';
   durationMs: number;
   cacheRefreshed: boolean;
   error?: string;
