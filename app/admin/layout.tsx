@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { ArrowLeft, ShieldAlert } from 'lucide-react';
 import { getAuthenticatedAdmin } from '@/lib/admin-auth';
 import { signOut } from '../login/actions';
 import { AdminShell } from './AdminShell';
@@ -13,24 +14,37 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   if (!auth.isAdmin || !auth.admin) {
     return (
-      <div className="min-h-screen bg-[#0a0a0a] text-[#A3A3A3] flex items-center justify-center p-6 font-sans">
-        <div className="max-w-md w-full bg-white/[0.02] border border-white/10 rounded-xl p-6 text-center space-y-4">
-          <h1 className="text-lg font-semibold text-white">Admin Access Required</h1>
-          <p className="text-sm text-[#888888]">
-            Signed in as <span className="text-[#EFEFEF]">{auth.email ?? 'unknown user'}</span> (role:{' '}
-            <span className="text-[#EFEFEF]">{auth.role ?? 'user'}</span>), which does not have permission to manage Neo4j synchronization.
+      <div className="min-h-screen bg-black text-neutral-300 flex items-center justify-center p-6 font-sans">
+        <div className="max-w-md w-full bg-[#0d0d0d] border border-neutral-800 rounded-none p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-neutral-800/80 pb-3.5">
+            <ShieldAlert className="w-4 h-4 text-[#f87171] shrink-0" strokeWidth={2} aria-hidden="true" />
+            <h1 className="text-xs font-semibold uppercase tracking-widest text-white">
+              Admin Access Required
+            </h1>
+          </div>
+
+          <p className="text-xs leading-relaxed text-neutral-400">
+            Signed in as{' '}
+            <span className="font-mono text-neutral-100">{auth.email ?? 'unknown user'}</span>{' '}
+            with role{' '}
+            <span className="px-1.5 py-0.5 bg-neutral-950 border border-neutral-800 font-mono text-[10px] uppercase text-neutral-300">
+              {auth.role ?? 'user'}
+            </span>
+            , which does not have permission to manage archive-to-graph synchronization.
           </p>
-          <div className="flex justify-center gap-3 pt-2">
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-800/80">
             <Link
               href="/"
-              className="px-4 py-2 rounded-md text-xs uppercase tracking-wider bg-white/[0.06] hover:bg-white/[0.12] text-[#EFEFEF] border border-white/10 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-none text-[10px] uppercase tracking-wider font-semibold bg-neutral-950 hover:bg-neutral-900 text-neutral-300 hover:text-white border border-neutral-800 hover:border-neutral-700 transition-colors"
             >
-              Back to Graph
+              <ArrowLeft className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+              <span>Back to Graph</span>
             </Link>
             <form action={signOut}>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-md text-xs uppercase tracking-wider bg-red-950/30 hover:bg-red-950/50 text-red-300 border border-red-500/20 transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-none text-[10px] uppercase tracking-wider font-semibold bg-[#f87171]/10 hover:bg-[#f87171]/20 text-[#f87171] border border-[#f87171]/30 transition-colors cursor-pointer"
               >
                 Sign Out
               </button>
