@@ -292,6 +292,13 @@ export async function runTargetedSyncAction(
     };
   }
 
+  if (summary.action === 'coalesced') {
+    return {
+      ok: true,
+      message: `${entityType.toUpperCase()} "${summary.label}" coalesced into active sync.`,
+    };
+  }
+
   return {
     ok: true,
     message: `${entityType.toUpperCase()} "${summary.label}" ${summary.action} in ${(summary.durationMs / 1000).toFixed(1)}s.`,

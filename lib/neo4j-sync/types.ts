@@ -131,6 +131,8 @@ export interface TargetedSyncOptions {
   skipCacheRefresh?: boolean;
   /** Treat absent or unpublished records not in Neo4j as a clean no-op instead of throwing. */
   ignoreMissing?: boolean;
+  /** Coalesce concurrent webhooks for the same entity via a Redis dirty flag instead of queuing. */
+  coalesceOnLock?: boolean;
 }
 
 export interface TargetedSyncSummary {
@@ -138,7 +140,7 @@ export interface TargetedSyncSummary {
   entityType: 'battle' | 'emcee' | 'event';
   entityId: string;
   label: string;
-  action: 'upserted' | 'deleted' | 'skipped';
+  action: 'upserted' | 'deleted' | 'skipped' | 'coalesced';
   durationMs: number;
   cacheRefreshed: boolean;
   error?: string;

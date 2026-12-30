@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Session } from 'neo4j-driver';
+import type { ManagedTransaction, Session } from 'neo4j-driver';
 import { formatNeo4jError, toJsNumberOrZero, withNeo4jSession } from '@/lib/neo4j';
 import {
   BATCH_SIZE,
@@ -30,53 +30,59 @@ import {
   buildEventProps,
 } from './transforms';
 
+export async function mergeTeamsAndMembersInTx(
+  tx: ManagedTransaction,
+  teams: TeamSpec[],
+  combatantViewsMap: Map<string, number>
+): Promise<void> {
+  if (teams.length === 0) return;
+
+  const teamRows = teams.map((team) => ({
+    id: team.id,
+    props: {
+      id: team.id,
+      stage_name: team.stage_name,
+      slug: team.slug,
+      status: 'published',
+      total_views: combatantViewsMap.get(team.id) || 0,
+      avatar_url: null,
+      hometown: null,
+      is_team: true,
+    },
+  }));
+
+  await tx.run(
+    `
+    UNWIND $rows AS row
+    MERGE (t:Emcee:Team {id: row.id})
+    SET t += row.props
+    `,
+    { rows: teamRows }
+  );
+
+  const memberLinks = teams.flatMap((team) =>
+    team.memberIds.map((memberId) => ({ memberId, teamId: team.id }))
+  );
+
+  if (memberLinks.length > 0) {
+    await tx.run(
+      `
+      UNWIND $rows AS row
+      MATCH (m:Emcee {id: row.memberId}), (t:Emcee:Team {id: row.teamId})
+      MERGE (m)-[:MEMBER_OF]->(t)
+      `,
+      { rows: memberLinks }
+    );
+  }
+}
+
 export async function mergeTeamsAndMembers(
   session: Session,
   teams: TeamSpec[],
   combatantViewsMap: Map<string, number>
 ): Promise<void> {
   for (const batch of chunkArray(teams, BATCH_SIZE)) {
-    const teamRows = batch.map((team) => ({
-      id: team.id,
-      props: {
-        id: team.id,
-        stage_name: team.stage_name,
-        slug: team.slug,
-        status: 'published',
-        total_views: combatantViewsMap.get(team.id) || 0,
-        avatar_url: null,
-        hometown: null,
-        is_team: true,
-      },
-    }));
-
-    await session.executeWrite((tx) =>
-      tx.run(
-        `
-        UNWIND $rows AS row
-        MERGE (t:Emcee:Team {id: row.id})
-        SET t += row.props
-        `,
-        { rows: teamRows }
-      )
-    );
-
-    const memberLinks = batch.flatMap((team) =>
-      team.memberIds.map((memberId) => ({ memberId, teamId: team.id }))
-    );
-
-    if (memberLinks.length > 0) {
-      await session.executeWrite((tx) =>
-        tx.run(
-          `
-          UNWIND $rows AS row
-          MATCH (m:Emcee {id: row.memberId}), (t:Emcee:Team {id: row.teamId})
-          MERGE (m)-[:MEMBER_OF]->(t)
-          `,
-          { rows: memberLinks }
-        )
-      );
-    }
+    await session.executeWrite((tx) => mergeTeamsAndMembersInTx(tx, batch, combatantViewsMap));
   }
 }
 

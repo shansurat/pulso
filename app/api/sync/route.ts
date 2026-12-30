@@ -63,7 +63,7 @@ export async function POST(request: Request) {
 
     const results: TargetedSyncSummary[] = [];
     for (const job of plan.jobs) {
-      const opts = { skipCacheRefresh: true, ignoreMissing: true };
+      const opts = { skipCacheRefresh: true, ignoreMissing: true, coalesceOnLock: true };
       const summary =
         job.entityType === 'battle'
           ? await syncSingleBattle(job.target, opts)
@@ -74,7 +74,10 @@ export async function POST(request: Request) {
     }
 
     const allOk = results.every((r) => r.ok);
-    const mutated = results.some((r) => r.ok && r.action !== 'skipped');
+    const mutated = results.some(
+      (r) => r.ok && r.action !== 'skipped' && r.action !== 'coalesced'
+    );
+    const coalesced = results.length > 0 && results.every((r) => r.action === 'coalesced');
 
     if (mutated) {
       await invalidateFreshGraphCache();
@@ -96,6 +99,7 @@ export async function POST(request: Request) {
         table: payload.table,
         type: payload.type,
         mutated,
+        coalesced,
         results,
       },
       { status: allOk ? 200 : 503 }

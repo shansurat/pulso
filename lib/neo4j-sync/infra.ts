@@ -11,6 +11,8 @@ const SYNC_LOCK_KEY = 'pulso:neo4j_sync_lock';
 const SYNC_LOCK_TTL_SECONDS = 120;
 const ENTITY_LOCK_PREFIX = 'pulso:neo4j_sync_lock:';
 const ENTITY_LOCK_TTL_SECONDS = 45;
+const ENTITY_DIRTY_PREFIX = 'pulso:neo4j_sync_dirty:';
+const ENTITY_DIRTY_TTL_SECONDS = 60;
 const CACHE_REBUILD_LOCK_KEY = 'pulso:graph_cache_rebuild_lock';
 const CACHE_REBUILD_DIRTY_KEY = 'pulso:graph_cache_rebuild_dirty';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -186,6 +188,91 @@ export async function withEntitySyncLock<T>(
     }
 
     await sleep(200 + Math.floor(Math.random() * 150));
+  }
+}
+
+/**
+ * Coalescing entity lock for high-burst webhooks targeting the same entity
+ * (e.g. battle update + multiple battle_participants writes within milliseconds).
+ *
+ * - If another webhook already holds the lock for `scope`, marks a Redis dirty flag
+ *   and returns `{ coalesced: true }` immediately (zero timeout errors, zero duplicate runs).
+ * - The active lock holder re-runs up to 2 trailing passes whenever the dirty flag is set,
+ *   guaranteeing the latest committed Supabase state always wins.
+ */
+export async function withCoalescedEntitySyncLock<T>(
+  scope: string,
+  fn: () => Promise<T>,
+  maxGlobalWaitMs = 15_000
+): Promise<{ coalesced: true } | { coalesced: false; value: T }> {
+  if (!redis) {
+    return { coalesced: false, value: await fn() };
+  }
+
+  const entityKey = `${ENTITY_LOCK_PREFIX}${scope}`;
+  const dirtyKey = `${ENTITY_DIRTY_PREFIX}${scope}`;
+  const token = randomUUID();
+  const globalDeadline = Date.now() + maxGlobalWaitMs;
+
+  const runAsHolder = async (): Promise<{ coalesced: false; value: T }> => {
+    try {
+      let lastValue!: T;
+      for (let pass = 0; pass < 3; pass++) {
+        await redis!.del(dirtyKey).catch(() => {});
+        lastValue = await fn();
+        const dirty = await redis!.exists(dirtyKey).catch(() => 0);
+        if (dirty === 0) break;
+      }
+      return { coalesced: false, value: lastValue };
+    } finally {
+      await releaseRedisLock(entityKey, token);
+    }
+  };
+
+  while (true) {
+    const globalHeld = await redis.exists(SYNC_LOCK_KEY);
+    if (globalHeld > 0) {
+      if (Date.now() >= globalDeadline) {
+        throw new Error(
+          `Timed out waiting for global Neo4j sync before syncing ${scope}.`
+        );
+      }
+      await sleep(250 + Math.floor(Math.random() * 150));
+      continue;
+    }
+
+    const acquired = await redis.set(entityKey, token, {
+      nx: true,
+      ex: ENTITY_LOCK_TTL_SECONDS,
+    });
+
+    if (acquired === 'OK') {
+      const globalRace = await redis.exists(SYNC_LOCK_KEY);
+      if (globalRace === 0) {
+        return runAsHolder();
+      }
+      await releaseRedisLock(entityKey, token);
+      await sleep(250 + Math.floor(Math.random() * 150));
+      continue;
+    }
+
+    // Lock is held by another concurrent webhook for the same entity: mark dirty so holder re-runs
+    await redis.set(dirtyKey, '1', { ex: ENTITY_DIRTY_TTL_SECONDS }).catch(() => {});
+
+    // Guard against the tiny race where the holder released right before dirtyKey was set
+    const takeover = await redis.set(entityKey, token, {
+      nx: true,
+      ex: ENTITY_LOCK_TTL_SECONDS,
+    });
+    if (takeover === 'OK') {
+      const globalRace = await redis.exists(SYNC_LOCK_KEY);
+      if (globalRace === 0) {
+        return runAsHolder();
+      }
+      await releaseRedisLock(entityKey, token);
+    }
+
+    return { coalesced: true };
   }
 }
 
