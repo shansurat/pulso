@@ -13,13 +13,13 @@ interface CachedDriverEntry {
 }
 
 const DRIVER_CONFIG = {
-  connectionTimeout: 15_000,
-  connectionAcquisitionTimeout: 20_000,
-  maxTransactionRetryTime: 15_000,
+  connectionTimeout: 20_000,
+  connectionAcquisitionTimeout: 25_000,
+  maxTransactionRetryTime: 20_000,
   maxConnectionLifetime: 10 * 60 * 1000,
   connectionLivenessCheckTimeout: 30_000,
   maxConnectionPoolSize: 20,
-};
+} as const;
 
 const DISCOVERY_ERROR_RE =
   /Could not perform discovery|No routing servers available|Connection was closed|Connection acquisition timed out|Failed to connect/i;
@@ -85,7 +85,8 @@ export function getNeo4jDriver(): Driver {
     void existing.driver.close().catch(() => {});
   }
 
-  const driver = neo4j.driver(uri, neo4j.auth.basic(user, password), DRIVER_CONFIG);
+  // Pass a fresh copy because neo4j-driver mutates the config object in-place when parsing neo4j+s://
+  const driver = neo4j.driver(uri, neo4j.auth.basic(user, password), { ...DRIVER_CONFIG });
   setStoredEntry({ driver, fingerprint });
   return driver;
 }
