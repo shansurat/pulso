@@ -4,19 +4,31 @@ export const TEAM_NODE_COLORS = {
   squad: '#f472b6', // 5v5 / 4+ (Pink / Magenta)
 } as const;
 
+/**
+ * Ambient (unselected) link palette: deep, desaturated "architectural" register
+ * deliberately kept away from every vivid node hue (league, win rate, team, battle).
+ */
 export const LINK_PALETTE = {
-  memberOf: '#0ea5e9',
+  memberOf: '#4f6b8a',
+  won: '#2f7059',
+  lost: '#843f4b',
+  judged: '#6b648f',
+  promo: '#8a4a6e',
+  tryout: '#3d6e7d',
+  neutral: '#4b5869',
+  format2v2: '#5f5291',
+  formatRoyalRumble: '#7d5f3b',
+  format3way: '#824669',
+  formatTeam: '#376182',
+  formatHandicap: '#326b62',
+} as const;
+
+/** Vivid feedback palette for links inside an active selection (background is dimmed). */
+export const SELECTED_LINK_PALETTE = {
+  memberOf: '#38bdf8',
   won: '#4ade80',
   lost: '#f87171',
-  judged: '#eab308',
-  promo: '#ec4899',
-  tryout: '#3b82f6',
-  neutral: '#6b7280',
-  format2v2: '#a855f7',
-  formatRoyalRumble: '#eab308',
-  format3way: '#ec4899',
-  formatTeam: '#3b82f6',
-  formatHandicap: '#10b981',
+  neutral: '#ffffff',
 } as const;
 
 export function getTeamNodeColor(memberCount: number): string {

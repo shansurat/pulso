@@ -271,6 +271,7 @@ export default function GraphClient({ graphData }: { graphData: GraphData }) {
         selectedLink={selectedLink}
         showLabels={config.showLabels}
         showNeighborLabels={config.showNeighborLabels}
+        showLeagueLabels={config.showLeagueLabels}
         sizeBasis={config.sizeBasis}
         colorMode={config.colorMode}
         linkColorMode={config.linkColorMode}

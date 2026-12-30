@@ -15,6 +15,7 @@ export interface GraphNode {
   targetY?: number;
   targetZ?: number;
   battleCount?: number;
+  primaryLeague?: string | null;
   memberIds?: string[];
   event_name?: string | null;
   year?: number | null;

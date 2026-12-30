@@ -2,8 +2,12 @@
 
 import React, { useCallback } from "react";
 import { Info, X } from "lucide-react";
-import { getLeagueColor } from "../utils/leagues";
-import { LINK_PALETTE, TEAM_NODE_COLORS } from "../utils/graphPalette";
+import { getLeagueColor, getLeagueLinkColor } from "../utils/leagues";
+import {
+  LINK_PALETTE,
+  SELECTED_LINK_PALETTE,
+  TEAM_NODE_COLORS,
+} from "../utils/graphPalette";
 import { useDismissableOverlay } from "../hooks/useDismissableOverlay";
 import type { LeagueOption } from "../types/graph";
 import type { LinkColorMode, NodeColorMode } from "../hooks/useGraphConfig";
@@ -79,7 +83,52 @@ function LegendComponent({
             }
           : null;
 
-  const nodesSection = (
+  const showLeagueSwatchListInNodes = colorMode === "league" && linkColorMode !== "league";
+  const isUnifiedLeagueLegend = colorMode === "league" && linkColorMode === "league";
+
+  const renderLeagueList = (compactDesktop: boolean, styleMode: "dots" | "bars" | "dual") => (
+    <div
+      onWheel={(ev) => ev.stopPropagation()}
+      className={
+        compactDesktop
+          ? "grid grid-cols-2 gap-x-4 gap-y-1 max-h-24 overflow-y-auto overscroll-contain custom-scrollbar pr-1"
+          : "flex flex-col gap-1.5 max-h-40 overflow-y-auto overscroll-contain custom-scrollbar pr-1"
+      }
+    >
+      {legendLeagues.map((league) => (
+        <div
+          key={league.name}
+          className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300 min-w-0"
+        >
+          {styleMode === "dual" ? (
+            <div className="flex items-center gap-1 shrink-0">
+              <div
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: getLeagueColor(league.name) }}
+              />
+              <div
+                className="w-2.5 h-0.5"
+                style={{ backgroundColor: getLeagueLinkColor(league.name) }}
+              />
+            </div>
+          ) : styleMode === "dots" ? (
+            <div
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{ backgroundColor: getLeagueColor(league.name) }}
+            />
+          ) : (
+            <div
+              className="w-3 h-0.5 shrink-0"
+              style={{ backgroundColor: getLeagueLinkColor(league.name) }}
+            />
+          )}
+          <span className="truncate max-w-32">{league.name}</span>
+        </div>
+      ))}
+    </div>
+  );
+
+  const renderNodesSection = (compactDesktop: boolean) => (
     <div className="flex flex-col gap-1">
       {colorScaleMeta && (
         <div className="flex items-center gap-1.5 mb-1">
@@ -168,20 +217,29 @@ function LegendComponent({
           <span>Royal Rumble / 3-Way</span>
         </div>
       )}
+
+      {showLeagueSwatchListInNodes && (
+        <div className="mt-1.5 flex flex-col gap-1">
+          <span className="text-[9px] uppercase tracking-widest text-neutral-500 font-semibold">
+            Leagues
+          </span>
+          {renderLeagueList(compactDesktop, "dots")}
+        </div>
+      )}
     </div>
   );
 
   const renderLinksSection = (compactDesktop: boolean) => (
     <div className="flex flex-col gap-1">
       <span className="text-[9px] uppercase tracking-widest text-neutral-500 font-semibold mb-0.5">
-        Links
+        {isUnifiedLeagueLegend ? "Leagues" : "Links"}
       </span>
 
       {linkColorMode === "relation" && (
         <>
           <LegendLineItem color={LINK_PALETTE.memberOf} label="Member Of Team" />
-          <LegendLineItem color={LINK_PALETTE.won} label="Won (Selected)" />
-          <LegendLineItem color={LINK_PALETTE.lost} label="Lost (Selected)" />
+          <LegendLineItem color={SELECTED_LINK_PALETTE.won} label="Won (Selected)" />
+          <LegendLineItem color={SELECTED_LINK_PALETTE.lost} label="Lost (Selected)" />
           <LegendLineItem color={LINK_PALETTE.judged} label="Tournament / Judged" />
           <LegendLineItem color={LINK_PALETTE.promo} label="Promo" />
         </>
@@ -217,29 +275,8 @@ function LegendComponent({
         </>
       )}
 
-      {linkColorMode === "league" && (
-        <div
-          onWheel={(ev) => ev.stopPropagation()}
-          className={
-            compactDesktop
-              ? "grid grid-cols-2 gap-x-4 gap-y-1 max-h-24 overflow-y-auto overscroll-contain custom-scrollbar pr-1"
-              : "flex flex-col gap-1.5 max-h-40 overflow-y-auto overscroll-contain custom-scrollbar pr-1"
-          }
-        >
-          {legendLeagues.map((league) => (
-            <div
-              key={league.name}
-              className="flex items-center gap-2 text-[10px] leading-tight text-neutral-300 min-w-0"
-            >
-              <div
-                className="w-3 h-0.5 shrink-0"
-                style={{ backgroundColor: getLeagueColor(league.name) }}
-              />
-              <span className="truncate max-w-32">{league.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {linkColorMode === "league" &&
+        renderLeagueList(compactDesktop, isUnifiedLeagueLegend ? "dual" : "bars")}
     </div>
   );
 
@@ -250,7 +287,7 @@ function LegendComponent({
         aria-label="Map Legend"
         className="hidden md:flex items-end gap-6 absolute bottom-6 left-6 z-55 pointer-events-auto select-none opacity-45 hover:opacity-100 transition-opacity duration-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
       >
-        {nodesSection}
+        {renderNodesSection(true)}
         {renderLinksSection(true)}
       </div>
 
@@ -298,7 +335,7 @@ function LegendComponent({
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar px-4 pt-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-3.5">
-            {nodesSection}
+            {renderNodesSection(false)}
             <div className="h-px w-full bg-neutral-800/80" />
             {renderLinksSection(false)}
           </div>

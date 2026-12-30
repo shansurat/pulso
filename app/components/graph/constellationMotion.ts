@@ -99,7 +99,7 @@ function computeWeightedCentroid(nodes: ReadonlyArray<GraphNode>): { x: number; 
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     const eq = getEquilibriumCoord(n);
-    const w = 1 + (n.battleCount ?? 0);
+    const w = 1 + Math.sqrt(Math.max(0, n.battleCount ?? 0));
     sx += eq.x * w;
     sy += eq.y * w;
     sz += eq.z * w;

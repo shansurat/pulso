@@ -18,7 +18,12 @@ const SIZE_BASIS_OPTIONS: readonly { value: NodeSizeBasis; label: string }[] = [
   { value: 'views', label: 'Total Views' },
 ];
 
-const NODE_COLOR_OPTIONS: readonly { value: NodeColorMode; label: string }[] = [
+const NODE_COLOR_OPTIONS: readonly {
+  value: NodeColorMode;
+  label: string;
+  fullWidth?: boolean;
+}[] = [
+  { value: 'league', label: 'League', fullWidth: true },
   { value: 'winRate', label: 'Win Rate' },
   { value: 'group', label: 'Group' },
   { value: 'views', label: 'Views' },
@@ -149,6 +154,13 @@ export function DisplayPanel({ config, onUpdateConfig }: DisplayPanelProps) {
           Labels
         </span>
 
+        <ToggleSwitch
+          label="League Labels"
+          sublabel="Show 3D cluster titles when viewing multiple leagues"
+          checked={config.showLeagueLabels}
+          onChange={(showLeagueLabels) => onUpdateConfig({ showLeagueLabels })}
+          ariaLabel="Toggle Show 3D League Labels"
+        />
         <ToggleSwitch
           label="Node Labels"
           checked={config.showLabels}

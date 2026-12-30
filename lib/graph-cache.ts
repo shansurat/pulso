@@ -12,6 +12,7 @@ export interface CachedGraphPayload {
   nodes: any[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   links: any[];
+  layoutVersion?: number;
 }
 
 export interface GraphCacheMeta {

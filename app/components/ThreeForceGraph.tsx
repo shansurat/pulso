@@ -9,6 +9,7 @@ import { buildNodeMap } from '../utils/graph';
 import type { GraphLink, GraphNode, NodeStats } from '../types/graph';
 import {
   buildLinkDegreeScaleMap,
+  buildLinkOpacityScaleMap,
   resolveLinkColor,
 } from './graph/nodeStyling';
 import {
@@ -32,6 +33,13 @@ import {
   initUnfurlTransition,
   stepConstellationTransition,
 } from './graph/constellationMotion';
+import {
+  type LeagueLabelRegistry,
+  clearLeagueLabels,
+  createLeagueLabelRegistry,
+  ensureLeagueLabelsBuilt,
+  syncLeagueLabelsFrame,
+} from './graph/leagueLabels';
 import {
   createInitialCameraMotionState,
   useGraphCameraControls,
@@ -60,8 +68,9 @@ interface ThreeForceGraphProps {
   selectedLink: GraphLink | null;
   showLabels: boolean;
   showNeighborLabels: boolean;
+  showLeagueLabels: boolean;
   sizeBasis: 'battles' | 'views';
-  colorMode: 'group' | 'winRate' | 'views' | 'battles';
+  colorMode: 'league' | 'group' | 'winRate' | 'views' | 'battles';
   linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
   linkThickness: number;
   adaptiveLinkThickness: boolean;
@@ -90,6 +99,7 @@ function ThreeForceGraphComponent({
   selectedLink,
   showLabels,
   showNeighborLabels,
+  showLeagueLabels,
   sizeBasis,
   colorMode,
   linkColorMode,
@@ -167,6 +177,11 @@ function ThreeForceGraphComponent({
     [displayData.links]
   );
 
+  const linkOpacityScaleMap = useMemo(
+    () => buildLinkOpacityScaleMap(displayData.links, nodeById),
+    [displayData.links, nodeById]
+  );
+
   // Live state snapshot ref consumed by the 60fps rAF loop & stable ForceGraph3D handlers
   const graphStateRef = useRef<GraphFrameState>({
     selectedNodeId,
@@ -177,12 +192,14 @@ function ThreeForceGraphComponent({
     highlightLinks,
     showLabels,
     showNeighborLabels,
+    showLeagueLabels,
     sizeBasis,
     colorMode,
     linkColorMode,
     linkThickness,
     adaptiveLinkThickness,
     linkDegreeScaleMap,
+    linkOpacityScaleMap,
     linkOpacity,
     cameraSensitivity,
     cursorParallax,
@@ -205,12 +222,14 @@ function ThreeForceGraphComponent({
       highlightLinks,
       showLabels,
       showNeighborLabels,
+      showLeagueLabels,
       sizeBasis,
       colorMode,
       linkColorMode,
       linkThickness,
       adaptiveLinkThickness,
       linkDegreeScaleMap,
+      linkOpacityScaleMap,
       linkOpacity,
       cameraSensitivity,
       cursorParallax,
@@ -231,12 +250,14 @@ function ThreeForceGraphComponent({
     highlightLinks,
     showLabels,
     showNeighborLabels,
+    showLeagueLabels,
     sizeBasis,
     colorMode,
     linkColorMode,
     linkThickness,
     adaptiveLinkThickness,
     linkDegreeScaleMap,
+    linkOpacityScaleMap,
     linkOpacity,
     cameraSensitivity,
     cursorParallax,
@@ -286,6 +307,7 @@ function ThreeForceGraphComponent({
 
   const motionRef = useRef<CameraMotionState>(createInitialCameraMotionState());
   const nodeRegistryRef = useRef<NodeRegistry>(createNodeRegistry());
+  const leagueLabelRegistryRef = useRef<LeagueLabelRegistry | null>(null);
   const transitionRef = useRef<ConstellationTransitionState>(
     createConstellationTransitionState()
   );
@@ -375,6 +397,14 @@ function ThreeForceGraphComponent({
         needsNextFrame = true;
       }
 
+      if (!leagueLabelRegistryRef.current) {
+        leagueLabelRegistryRef.current = createLeagueLabelRegistry();
+      }
+      ensureLeagueLabelsBuilt(scene, state.displayData.nodes, leagueLabelRegistryRef.current);
+      if (syncLeagueLabelsFrame(camera, state, leagueLabelRegistryRef.current, transition)) {
+        needsNextFrame = true;
+      }
+
       updateTooltipPosition(
         camera,
         state,
@@ -425,6 +455,9 @@ function ThreeForceGraphComponent({
       }
       isLoopRunningRef.current = false;
       clearNodeRegistry(registry);
+      if (leagueLabelRegistryRef.current) {
+        clearLeagueLabels(leagueLabelRegistryRef.current);
+      }
     };
   }, []);
 
@@ -441,12 +474,14 @@ function ThreeForceGraphComponent({
     hoveredLink,
     showLabels,
     showNeighborLabels,
+    showLeagueLabels,
     sizeBasis,
     colorMode,
     linkColorMode,
     linkThickness,
     adaptiveLinkThickness,
     linkDegreeScaleMap,
+    linkOpacityScaleMap,
     linkOpacity,
     cameraSensitivity,
     cursorParallax,
@@ -551,10 +586,17 @@ function ThreeForceGraphComponent({
         }
       }
 
-      // Sync Frame 0 scales & link opacities under the black veil so reveal has zero pop
+      // Sync Frame 0 scales, link opacities & 3D league labels under the black veil so reveal has zero pop
       syncLinksFrame(state, transition.linkRevealAlpha);
       if (camera) {
         syncNodesAndSpritesFrame(camera, state, registry, transition);
+      }
+      if (scene && camera) {
+        if (!leagueLabelRegistryRef.current) {
+          leagueLabelRegistryRef.current = createLeagueLabelRegistry();
+        }
+        ensureLeagueLabelsBuilt(scene, state.displayData.nodes, leagueLabelRegistryRef.current);
+        syncLeagueLabelsFrame(camera, state, leagueLabelRegistryRef.current, transition);
       }
       scene?.updateMatrixWorld?.(true);
 
@@ -759,7 +801,7 @@ function ThreeForceGraphComponent({
         onLinkClick={handleLinkClick}
         nodeThreeObject={handleNodeThreeObject}
         linkColor={handleLinkColor}
-        linkWidth={1.5}
+        linkWidth={1.2}
         linkDirectionalArrowLength={0}
         linkDirectionalArrowRelPos={1}
         linkDirectionalParticles={handleLinkDirectionalParticles}

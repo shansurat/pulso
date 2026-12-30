@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import { getLeagueColor, hexToRgba } from '../../utils/leagues';
-import { LINK_PALETTE, getTeamNodeColor } from '../../utils/graphPalette';
+import { getLeagueColor, getLeagueLinkColor, hexToRgba } from '../../utils/leagues';
+import {
+  LINK_PALETTE,
+  SELECTED_LINK_PALETTE,
+  getTeamNodeColor,
+} from '../../utils/graphPalette';
 import { getEndpointId } from '../../utils/graph';
 import {
   DUO_HALF_SEPARATION,
@@ -41,8 +45,8 @@ const SQUAD_SCALE_MAX = 9.0;
 
 const ADAPTIVE_DEGREE_PIVOT = 10;
 const ADAPTIVE_DEGREE_EXPONENT = 0.42;
-const ADAPTIVE_THICKNESS_MIN = 0.42;
-const ADAPTIVE_THICKNESS_MAX = 1.75;
+const ADAPTIVE_THICKNESS_MIN = 0.38;
+const ADAPTIVE_THICKNESS_MAX = 1.15;
 
 const DUO_WORLD_AXIS = new THREE.Vector3();
 const INV_QUAT = new THREE.Quaternion();
@@ -183,6 +187,7 @@ export function resolveNodeColor(
   }
   if (node.group === 'Battle') return BATTLE_NODE_COLOR;
   if (node.group === 'Team') return getTeamNodeColor(node.memberIds?.length ?? 0);
+  if (state.colorMode === 'league') return getLeagueColor(node.primaryLeague);
   if (state.colorMode === 'views') return getViewsColor(node.total_views ?? 0);
   if (state.colorMode === 'battles') return getBattlesColor(node.battleCount ?? 0);
   return state.colorMode === 'winRate'
@@ -204,58 +209,60 @@ export function resolveLinkColor(
 
   if (selectedNodeId || selectedLink) {
     if (highlightLinks.has(link)) {
-      if (link.type === 'MEMBER_OF') return LINK_PALETTE.memberOf;
-      if (link.type === 'WON') return LINK_PALETTE.won;
-      if (link.type === 'LOST') return LINK_PALETTE.lost;
+      if (link.type === 'MEMBER_OF') return SELECTED_LINK_PALETTE.memberOf;
+      if (link.type === 'WON') return SELECTED_LINK_PALETTE.won;
+      if (link.type === 'LOST') return SELECTED_LINK_PALETTE.lost;
       if (link.type === 'DEFEATED') {
         const sourceId = getEndpointId(link.source);
-        return sourceId === selectedNodeId ? LINK_PALETTE.won : LINK_PALETTE.lost;
+        return sourceId === selectedNodeId
+          ? SELECTED_LINK_PALETTE.won
+          : SELECTED_LINK_PALETTE.lost;
       }
-      return '#FFFFFF';
+      return SELECTED_LINK_PALETTE.neutral;
     }
     return showBackgroundLinks ? 'rgba(255, 255, 255, 0.18)' : 'rgba(0,0,0,0)';
   }
 
   if (linkColorMode === 'battle_type') {
     if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') {
-      return hexToRgba(LINK_PALETTE.judged, 0.6);
+      return hexToRgba(LINK_PALETTE.judged, 0.65);
     }
-    if (link.match_type === 'promo') return hexToRgba(LINK_PALETTE.promo, 0.6);
-    if (link.match_type === 'tryout') return hexToRgba(LINK_PALETTE.tryout, 0.6);
-    return hexToRgba(LINK_PALETTE.neutral, 0.4);
+    if (link.match_type === 'promo') return hexToRgba(LINK_PALETTE.promo, 0.65);
+    if (link.match_type === 'tryout') return hexToRgba(LINK_PALETTE.tryout, 0.65);
+    return hexToRgba(LINK_PALETTE.neutral, 0.5);
   }
 
   if (linkColorMode === 'format') {
-    if (link.match_format === '2v2') return hexToRgba(LINK_PALETTE.format2v2, 0.6);
-    if (link.match_format === 'royal_rumble') return hexToRgba(LINK_PALETTE.formatRoyalRumble, 0.6);
-    if (link.match_format === '3way') return hexToRgba(LINK_PALETTE.format3way, 0.6);
+    if (link.match_format === '2v2') return hexToRgba(LINK_PALETTE.format2v2, 0.65);
+    if (link.match_format === 'royal_rumble') return hexToRgba(LINK_PALETTE.formatRoyalRumble, 0.65);
+    if (link.match_format === '3way') return hexToRgba(LINK_PALETTE.format3way, 0.65);
     if (link.match_format === '3v3' || link.match_format === '5v5') {
-      return hexToRgba(LINK_PALETTE.formatTeam, 0.6);
+      return hexToRgba(LINK_PALETTE.formatTeam, 0.65);
     }
-    if (link.match_format === 'handicap') return hexToRgba(LINK_PALETTE.formatHandicap, 0.6);
-    return hexToRgba(LINK_PALETTE.neutral, 0.4);
+    if (link.match_format === 'handicap') return hexToRgba(LINK_PALETTE.formatHandicap, 0.65);
+    return hexToRgba(LINK_PALETTE.neutral, 0.5);
   }
 
   if (linkColorMode === 'league') {
-    if (link.type === 'MEMBER_OF') return hexToRgba(LINK_PALETTE.memberOf, 0.35);
+    if (link.type === 'MEMBER_OF') return hexToRgba(LINK_PALETTE.memberOf, 0.42);
     const primaryLeague = Array.isArray(link.leagues) && link.leagues.length > 0 ? link.leagues[0] : null;
-    return hexToRgba(getLeagueColor(primaryLeague), 0.65);
+    return hexToRgba(getLeagueLinkColor(primaryLeague), 0.72);
   }
 
   // relation (default)
-  if (link.type === 'MEMBER_OF') return hexToRgba(LINK_PALETTE.memberOf, 0.3);
-  if (link.type === 'WON') return hexToRgba(LINK_PALETTE.won, 0.6);
-  if (link.type === 'LOST') return hexToRgba(LINK_PALETTE.lost, 0.4);
+  if (link.type === 'MEMBER_OF') return hexToRgba(LINK_PALETTE.memberOf, 0.4);
+  if (link.type === 'WON') return hexToRgba(LINK_PALETTE.won, 0.65);
+  if (link.type === 'LOST') return hexToRgba(LINK_PALETTE.lost, 0.55);
   if (link.match_type === 'tournament' || link.match_type === 'non_tournament_judged') {
-    return hexToRgba(LINK_PALETTE.judged, 0.4);
+    return hexToRgba(LINK_PALETTE.judged, 0.55);
   }
-  if (link.match_type === 'promo') return hexToRgba(LINK_PALETTE.promo, 0.4);
-  return LINK_PALETTE.neutral;
+  if (link.match_type === 'promo') return hexToRgba(LINK_PALETTE.promo, 0.55);
+  return hexToRgba(LINK_PALETTE.neutral, 0.5);
 }
 
 /**
  * Pre-computes inverse-degree thickness multipliers per visible link in O(E):
- * sparse outer nodes get thicker connectors (up to 1.75x) while dense veteran hubs thin out (down to 0.42x).
+ * sparse outer nodes get crisper connectors (up to 1.15x) while dense veteran hubs thin out (down to 0.38x).
  */
 export function buildLinkDegreeScaleMap(links: GraphLink[]): Map<GraphLink, number> {
   const degreeById = new Map<string, number>();
@@ -282,4 +289,57 @@ export function buildLinkDegreeScaleMap(links: GraphLink[]): Map<GraphLink, numb
     scaleByLink.set(l, factor);
   }
   return scaleByLink;
+}
+
+/**
+ * Pre-computes zero-FPS-cost ambient opacity multipliers per visible link in O(E):
+ * - Cross-league bridge highways stay crisp (`1.05`, clamped at render time)
+ * - Dense intra-league hub-to-hub edges attenuate down to `0.32x` to dissolve interior haze
+ * - Sparse local links stay crisp (`1.0x`) and `MEMBER_OF` tethers stay subtle (`0.78x`).
+ */
+export function buildLinkOpacityScaleMap(
+  links: GraphLink[],
+  nodeById: Map<string, GraphNode>
+): Map<GraphLink, number> {
+  const degreeById = new Map<string, number>();
+  for (let i = 0; i < links.length; i++) {
+    const l = links[i];
+    if (l.type === 'MEMBER_OF') continue;
+    const sId = getEndpointId(l.source);
+    const tId = getEndpointId(l.target);
+    if (sId) degreeById.set(sId, (degreeById.get(sId) ?? 0) + 1);
+    if (tId) degreeById.set(tId, (degreeById.get(tId) ?? 0) + 1);
+  }
+
+  const opacityByLink = new Map<GraphLink, number>();
+  for (let i = 0; i < links.length; i++) {
+    const l = links[i];
+    if (l.type === 'MEMBER_OF') {
+      opacityByLink.set(l, 0.78);
+      continue;
+    }
+
+    const sId = getEndpointId(l.source);
+    const tId = getEndpointId(l.target);
+    const sNode = nodeById.get(sId);
+    const tNode = nodeById.get(tId);
+    const isCrossLeague = Boolean(
+      sNode?.primaryLeague &&
+        tNode?.primaryLeague &&
+        sNode.primaryLeague !== tNode.primaryLeague
+    );
+
+    if (isCrossLeague) {
+      opacityByLink.set(l, 1.05);
+      continue;
+    }
+
+    const degS = Math.max(1, degreeById.get(sId) ?? 1);
+    const degT = Math.max(1, degreeById.get(tId) ?? 1);
+    const effDeg = Math.sqrt(degS * degT);
+    const scale = Math.max(0.32, Math.min(1.0, Math.pow(7 / effDeg, 0.52)));
+    opacityByLink.set(l, scale);
+  }
+
+  return opacityByLink;
 }

@@ -5,17 +5,65 @@ import {
   withNeo4jSession,
 } from '@/lib/neo4j';
 import {
+  type CachedGraphPayload,
   readFreshGraphCache,
   readSnapshotGraphCache,
   writeGraphCache,
 } from '@/lib/graph-cache';
-import { applyEquilibriumLayout } from '@/app/utils/graphPhysics';
+import {
+  GRAPH_LAYOUT_VERSION,
+  applyEquilibriumLayout,
+} from '@/app/utils/graphPhysics';
+
+interface DevLayoutCacheEntry {
+  key: string;
+  data: CachedGraphPayload;
+}
+
+const globalForDevLayout = globalThis as typeof globalThis & {
+  __pulsoDevLayoutCache?: DevLayoutCacheEntry;
+};
+
+/**
+ * Re-computes equilibrium coordinates purely in-memory when a cached payload
+ * predates the active `GRAPH_LAYOUT_VERSION`, without writing to Redis.
+ */
+function upgradeLayoutInMemory(payload: CachedGraphPayload): CachedGraphPayload {
+  if (payload.layoutVersion === GRAPH_LAYOUT_VERSION) {
+    return payload;
+  }
+
+  const cacheKey = `${GRAPH_LAYOUT_VERSION}:${payload.nodes.length}:${payload.links.length}`;
+  const existing = globalForDevLayout.__pulsoDevLayoutCache;
+  if (existing && existing.key === cacheKey) {
+    return existing.data;
+  }
+
+  const upgraded: CachedGraphPayload = {
+    nodes: applyEquilibriumLayout(payload.nodes, payload.links, { roundCoords: true }),
+    links: payload.links,
+    layoutVersion: GRAPH_LAYOUT_VERSION,
+  };
+  globalForDevLayout.__pulsoDevLayoutCache = { key: cacheKey, data: upgraded };
+  return upgraded;
+}
 
 export async function fetchGraphDataForVisualization(options?: { bypassFreshCache?: boolean }) {
   if (!options?.bypassFreshCache) {
     const cached = await readFreshGraphCache();
     if (cached) {
-      return { success: true, data: cached, isStale: false };
+      if (cached.layoutVersion === GRAPH_LAYOUT_VERSION) {
+        return { success: true, data: cached, isStale: false };
+      }
+      // Recompute upgraded layouts purely in-memory during local dev, local builds,
+      // or Next.js build-time prerendering so live Redis is never mutated unexpectedly.
+      const isReadOnlyPreview =
+        process.env.NODE_ENV !== 'production' ||
+        process.env.NEXT_PHASE === 'phase-production-build' ||
+        process.env.VERCEL !== '1';
+      if (isReadOnlyPreview) {
+        return { success: true, data: upgradeLayoutInMemory(cached), isStale: false };
+      }
     }
   }
 
@@ -118,15 +166,17 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     let finalNodes = nodes;
     try {
       finalNodes = applyEquilibriumLayout(nodes, links, {
-        ticks: 160,
-        alphaDecay: 0.04,
         roundCoords: true,
       });
     } catch (e: unknown) {
       console.warn('Precomputing 3D layout failed, falling back:', e instanceof Error ? e.message : e);
     }
 
-    const payload = { nodes: finalNodes, links };
+    const payload: CachedGraphPayload = {
+      nodes: finalNodes,
+      links,
+      layoutVersion: GRAPH_LAYOUT_VERSION,
+    };
 
     await writeGraphCache(payload);
 
@@ -137,7 +187,7 @@ export async function fetchGraphDataForVisualization(options?: { bypassFreshCach
     const snapshot = await readSnapshotGraphCache();
     if (snapshot && snapshot.nodes.length > 0) {
       console.warn('Serving persistent Redis snapshot fallback because Neo4j is unavailable.');
-      return { success: true, data: snapshot, isStale: true };
+      return { success: true, data: upgradeLayoutInMemory(snapshot), isStale: true };
     }
 
     return { success: false, error: formatNeo4jError(error, 'Unknown error') };

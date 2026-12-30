@@ -134,7 +134,7 @@ export function computeClusterCameraTarget(
   const clusterSize = targetIds.length;
   const hasSatellites = largestComponent.length < totalSize;
 
-  // Degree-weighted centroid anchors the aim point squarely in the dense visual heart
+  // Sub-linear degree-weighted centroid balances the dense FlipTop core against neighboring leagues
   let sumX = 0;
   let sumY = 0;
   let sumZ = 0;
@@ -144,7 +144,7 @@ export function computeClusterCameraTarget(
     const id = targetIds[i];
     const node = validNodeById.get(id)!;
     const deg = adjacency.get(id)?.size ?? 0;
-    const weight = 1 + deg;
+    const weight = 1 + Math.sqrt(deg);
     sumX += node.x * weight;
     sumY += node.y * weight;
     sumZ += node.z * weight;
@@ -164,11 +164,11 @@ export function computeClusterCameraTarget(
   }
   distances.sort((a, b) => a - b);
 
-  // Trim wispy outer fringe tendrils at 82nd percentile in 'core' mode for large clusters
+  // Frame at 89th percentile in 'core' mode so all major league galaxies & meta-channels sit cleanly in view
   let frameRadius: number;
   if (mode === 'core' && targetIds.length >= 25) {
-    const p82Index = Math.min(distances.length - 1, Math.floor((distances.length - 1) * 0.82));
-    frameRadius = distances[p82Index];
+    const p89Index = Math.min(distances.length - 1, Math.floor((distances.length - 1) * 0.89));
+    frameRadius = distances[p89Index];
   } else {
     frameRadius = distances[distances.length - 1] ?? 100;
   }
@@ -179,7 +179,7 @@ export function computeClusterCameraTarget(
   const vHalf = safeFovRad / 2;
   const hHalf = Math.atan(Math.tan(vHalf) * safeAspect);
   const limitingHalf = Math.min(vHalf, hHalf);
-  const fillFraction = isMobile ? 0.86 : 0.8;
+  const fillFraction = isMobile ? 0.88 : 0.85;
 
   const rawDistance = frameRadius / (Math.tan(limitingHalf) * fillFraction);
   const distance = Math.max(180, Number.isFinite(rawDistance) ? rawDistance : 450);

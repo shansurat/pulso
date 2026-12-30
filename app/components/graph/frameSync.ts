@@ -288,6 +288,7 @@ export function syncLinksFrame(state: GraphFrameState, linkRevealAlpha = 1): boo
     }
 
     const isHighlighted = hasSelection ? state.highlightLinks.has(rawLink) : false;
+    const isHoveredLink = state.hoveredLink === rawLink;
     const isHiddenBackground = Boolean(hasSelection && !isHighlighted && !state.showBackgroundLinks);
 
     if (lineContainer.visible !== !isHiddenBackground) {
@@ -305,7 +306,6 @@ export function syncLinksFrame(state: GraphFrameState, linkRevealAlpha = 1): boo
       const rawDegreeScale = state.adaptiveLinkThickness
         ? (state.linkDegreeScaleMap.get(rawLink) ?? 1.0)
         : 1.0;
-      const isHoveredLink = state.hoveredLink === rawLink;
       let targetWidthScale: number;
 
       if (isHiddenBackground) {
@@ -370,6 +370,9 @@ export function syncLinksFrame(state: GraphFrameState, linkRevealAlpha = 1): boo
       if (mat) {
         const baseOpacity =
           typeof mat.userData?.baseOpacity === 'number' ? mat.userData.baseOpacity : 0.2;
+        const ambientAttenuation = isHoveredLink
+          ? 1.0
+          : (state.linkOpacityScaleMap.get(rawLink) ?? 1.0);
         const baseTargetOpacity =
           hasSelection && !isHighlighted
             ? state.showBackgroundLinks
@@ -377,7 +380,7 @@ export function syncLinksFrame(state: GraphFrameState, linkRevealAlpha = 1): boo
               : 0.0
             : isHighlighted
               ? Math.min(1, Math.max(baseOpacity, 0.35) * state.linkOpacity)
-              : baseOpacity * state.linkOpacity;
+              : Math.min(1, baseOpacity * ambientAttenuation * state.linkOpacity);
         const targetOpacity = baseTargetOpacity * linkRevealAlpha;
         const targetDepthWrite = targetOpacity >= 0.99;
 
@@ -690,7 +693,7 @@ export function syncNodesAndSpritesFrame(
       }
     } else {
       const distSq = camPos.distanceToSquared(obj.position);
-      const maxDistSq = entry.isAnchor ? 950 * 950 : 400 * 400;
+      const maxDistSq = entry.isAnchor ? 1280 * 1280 : 520 * 520;
 
       if (distSq < maxDistSq || state.hoveredNodeId === node.id) {
         targetVisible = true;
@@ -698,10 +701,10 @@ export function syncNodesAndSpritesFrame(
           targetOpacity = 1.0;
         } else if (entry.isAnchor) {
           const dist = Math.sqrt(distSq);
-          targetOpacity = 0.5 * Math.max(0, Math.min(1, (950 - dist) / 250));
+          targetOpacity = 0.45 * Math.max(0, Math.min(1, (1280 - dist) / 320));
         } else {
           const dist = Math.sqrt(distSq);
-          targetOpacity = 0.6 * Math.max(0, Math.min(1, (400 - dist) / 100));
+          targetOpacity = 0.6 * Math.max(0, Math.min(1, (520 - dist) / 130));
         }
       }
     }

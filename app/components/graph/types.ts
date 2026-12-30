@@ -108,12 +108,14 @@ export interface GraphFrameState {
   highlightLinks: Set<GraphLink>;
   showLabels: boolean;
   showNeighborLabels: boolean;
+  showLeagueLabels: boolean;
   sizeBasis: 'battles' | 'views';
-  colorMode: 'group' | 'winRate' | 'views' | 'battles';
+  colorMode: 'league' | 'group' | 'winRate' | 'views' | 'battles';
   linkColorMode: 'relation' | 'battle_type' | 'format' | 'league';
   linkThickness: number;
   adaptiveLinkThickness: boolean;
   linkDegreeScaleMap: Map<GraphLink, number>;
+  linkOpacityScaleMap: Map<GraphLink, number>;
   linkOpacity: number;
   cameraSensitivity: number;
   cursorParallax: boolean;

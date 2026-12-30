@@ -66,6 +66,7 @@ export function ToggleSwitch({
 interface SegmentedOption<T extends string> {
   value: T;
   label: string;
+  fullWidth?: boolean;
 }
 
 interface SegmentedGridProps<T extends string> {
@@ -100,6 +101,8 @@ export function SegmentedGrid<T extends string>({
             aria-pressed={isActive}
             onClick={() => onChange(opt.value)}
             className={`text-[10px] uppercase tracking-wider font-semibold py-1 px-1.5 rounded-none truncate transition-colors cursor-pointer focus-visible:outline focus-visible:outline-neutral-500 ${
+              opt.fullWidth ? 'col-span-full' : ''
+            } ${
               isActive
                 ? 'bg-neutral-800 text-white'
                 : 'text-neutral-500 hover:text-neutral-300 hover:bg-neutral-900/60'

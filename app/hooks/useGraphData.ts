@@ -259,11 +259,21 @@ export function useGraphData({
       return true;
     });
 
-    // Single pass over active links: collect connected IDs, degree counts, and team↔member indices
+    // Single pass over active links: collect connected IDs, degree counts, team↔member indices, and league counts
     const connectedNodeIds = new Set<string>();
     const degreeCount = new Map<string, number>();
     const teamMembers = new Map<string, string[]>();
     const emceeTeams = new Map<string, Set<string>>();
+    const nodeLeagueCounts = new Map<string, Map<string, number>>();
+
+    const addNodeLeague = (id: string, lg: string, weight = 1) => {
+      let map = nodeLeagueCounts.get(id);
+      if (!map) {
+        map = new Map<string, number>();
+        nodeLeagueCounts.set(id, map);
+      }
+      map.set(lg, (map.get(lg) ?? 0) + weight);
+    };
 
     for (let i = 0; i < links.length; i++) {
       const link = links[i];
@@ -289,10 +299,43 @@ export function useGraphData({
       } else {
         degreeCount.set(sId, (degreeCount.get(sId) ?? 0) + 1);
         degreeCount.set(tId, (degreeCount.get(tId) ?? 0) + 1);
+        const linkLeagues =
+          Array.isArray(link.leagues) && link.leagues.length > 0
+            ? link.leagues
+            : [UNASSIGNED_LEAGUE];
+        for (let j = 0; j < linkLeagues.length; j++) {
+          const lg = linkLeagues[j]?.trim() || UNASSIGNED_LEAGUE;
+          addNodeLeague(sId, lg, 1);
+          addNodeLeague(tId, lg, 1);
+        }
       }
     }
 
-    // Prune inactive nodes and compute true battleCount in O(N)
+    // Propagate team league affinities onto member Emcees (0.5x weight)
+    emceeTeams.forEach((teams, emceeId) => {
+      teams.forEach((teamId) => {
+        const teamMap = nodeLeagueCounts.get(teamId);
+        if (!teamMap) return;
+        teamMap.forEach((cnt, lg) => addNodeLeague(emceeId, lg, cnt * 0.5));
+      });
+    });
+
+    const resolvePrimaryLeague = (id: string): string | null => {
+      const map = nodeLeagueCounts.get(id);
+      if (!map || map.size === 0) return null;
+      let bestLg: string | null = null;
+      let bestCnt = -1;
+      map.forEach((cnt, lg) => {
+        if (lg === UNASSIGNED_LEAGUE) return;
+        if (cnt > bestCnt || (cnt === bestCnt && bestLg !== null && lg < bestLg)) {
+          bestLg = lg;
+          bestCnt = cnt;
+        }
+      });
+      return bestLg ?? (map.has(UNASSIGNED_LEAGUE) ? UNASSIGNED_LEAGUE : null);
+    };
+
+    // Prune inactive nodes and compute true battleCount + primaryLeague in O(N)
     nodes = nodes
       .filter(node =>
         node.group === 'Team' ? activeTeamIds.has(node.id) : connectedNodeIds.has(node.id)
@@ -310,6 +353,7 @@ export function useGraphData({
         return {
           ...node,
           battleCount: trueCount,
+          primaryLeague: resolvePrimaryLeague(node.id),
           ...(node.group === 'Team' ? { memberIds: teamMembers.get(node.id) ?? [] } : {}),
         };
       });
@@ -361,7 +405,7 @@ export function useGraphData({
       target: getEndpointId(link.target),
     }));
 
-    // 9. Compute a balanced equilibrium layout for focused filtered subsets (<= 420 nodes),
+    // 9. Compute a balanced equilibrium layout for focused filtered subsets (<= 220 nodes),
     //    or preserve the converged server equilibrium coordinates on full/large views.
     const isFilteredSubset =
       selectedLeagues !== null ||
@@ -372,8 +416,6 @@ export function useGraphData({
 
     if (isFilteredSubset && nodes.length > 0 && nodes.length <= 220) {
       const subsetCoords = computeEquilibriumPositions(nodes, links, {
-        ticks: nodes.length <= 100 ? 110 : 85,
-        alphaDecay: 0.055,
         preserveSeedPositions: true,
       });
       nodes = nodes.map(node => {
